@@ -24796,5 +24796,503 @@
     "message": "较前一交易日上涨 +6.2%。",
     "createdAt": "2026-11-27T23:07:50Z",
     "timeLabel": "11/28 07:07"
+  },
+  {
+    "symbol": "QQQ",
+    "message": "近 5 个交易日累计上涨 +8.2%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "MAGS",
+    "message": "近 5 个交易日累计上涨 +9.6%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "GOOG",
+    "message": "较前一交易日上涨 +7.1%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "GOOG",
+    "message": "近 5 个交易日累计上涨 +10.5%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "GOOG",
+    "message": "当日成交量放大至 50 日均量的 192%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "META",
+    "message": "近 5 个交易日累计上涨 +13.0%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "AMZN",
+    "message": "收盘价上穿 50 日均线（MA50 255.28）。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "MSFT",
+    "message": "当日成交量放大至 50 日均量的 158%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "TSLA",
+    "message": "近 5 个交易日累计上涨 +19.6%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "DELL",
+    "message": "近 5 个交易日累计上涨 +18.1%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "NVDA",
+    "message": "近 5 个交易日累计上涨 +21.5%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "TSM",
+    "message": "近 5 个交易日累计上涨 +14.6%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "INTC",
+    "message": "近 5 个交易日累计上涨 +15.4%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "ARM",
+    "message": "近 5 个交易日累计上涨 +12.6%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "QCOM",
+    "message": "近 5 个交易日累计上涨 +13.9%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "QCOM",
+    "message": "当日成交量放大至 50 日均量的 174%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "QCOM",
+    "message": "收盘价下穿 50 日均线（MA50 175.91）。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "CBRS",
+    "message": "较前一交易日上涨 +5.7%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "CBRS",
+    "message": "近 5 个交易日累计上涨 +20.4%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "SOXX",
+    "message": "近 5 个交易日累计上涨 +11.8%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "DRAM",
+    "message": "较前一交易日上涨 +8.9%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "DRAM",
+    "message": "近 5 个交易日累计上涨 +22.7%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "MU",
+    "message": "较前一交易日上涨 +6.7%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "MU",
+    "message": "近 5 个交易日累计上涨 +16.1%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "AMAT",
+    "message": "近 5 个交易日累计上涨 +9.6%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "LRCX",
+    "message": "近 5 个交易日累计上涨 +8.1%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "LRCX",
+    "message": "当日成交量放大至 50 日均量的 153%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "LITE",
+    "message": "较前一交易日上涨 +7.0%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "LITE",
+    "message": "近 5 个交易日累计上涨 +19.6%。",
+    "createdAt": "2026-11-30T23:03:57Z",
+    "timeLabel": "12/01 07:03"
+  },
+  {
+    "symbol": "ENTG",
+    "message": "较前一交易日上涨 +7.6%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "ENTG",
+    "message": "近 5 个交易日累计上涨 +17.5%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "CRWV",
+    "message": "较前一交易日上涨 +8.6%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "CRWV",
+    "message": "近 5 个交易日累计上涨 +21.4%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "SKHY",
+    "message": "较前一交易日上涨 +6.7%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "SKHY",
+    "message": "近 5 个交易日累计上涨 +23.1%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "STX",
+    "message": "较前一交易日上涨 +10.6%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "STX",
+    "message": "近 5 个交易日累计上涨 +23.3%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "SNDK",
+    "message": "较前一交易日上涨 +5.2%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "SNDK",
+    "message": "近 5 个交易日累计上涨 +13.4%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "SNDK",
+    "message": "当日成交量放大至 50 日均量的 162%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "IWF",
+    "message": "近 5 个交易日累计上涨 +9.4%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "IWF",
+    "message": "当日成交量放大至 50 日均量的 221%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "UUP",
+    "message": "创近 6 个月新高（29.83）。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "FFTY",
+    "message": "当日成交量放大至 50 日均量的 313%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "EWY",
+    "message": "较前一交易日上涨 +6.5%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "EWY",
+    "message": "近 5 个交易日累计上涨 +17.4%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "EWZ",
+    "message": "近 5 个交易日累计上涨 +16.6%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "EFA",
+    "message": "当日成交量放大至 50 日均量的 155%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "EMXC",
+    "message": "近 5 个交易日累计上涨 +13.3%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "SHOP",
+    "message": "近 5 个交易日累计上涨 +10.6%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "NET",
+    "message": "刚刚满足趋势模板。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "NET",
+    "message": "较前一交易日上涨 +11.8%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "NET",
+    "message": "近 5 个交易日累计上涨 +20.6%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "NET",
+    "message": "当日成交量放大至 50 日均量的 181%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "NET",
+    "message": "收盘价上穿 50 日均线（MA50 316.30）。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "FSLY",
+    "message": "较前一交易日上涨 +7.2%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "FSLY",
+    "message": "近 5 个交易日累计上涨 +18.9%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "OKTA",
+    "message": "近 5 个交易日累计上涨 +12.9%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "SFTBY",
+    "message": "近 5 个交易日累计上涨 +10.9%。",
+    "createdAt": "2026-11-30T23:04:09Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "RKLB",
+    "message": "较前一交易日上涨 +6.7%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "RKLB",
+    "message": "近 5 个交易日累计上涨 +19.5%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "CIBR",
+    "message": "刚刚满足趋势模板。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "CIBR",
+    "message": "近 5 个交易日累计上涨 +10.7%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "CIBR",
+    "message": "收盘价上穿 50 日均线（MA50 100.68）。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "FTNT",
+    "message": "近 5 个交易日累计上涨 +15.9%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "BRK-B",
+    "message": "当日成交量放大至 50 日均量的 153%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "COWZ",
+    "message": "收盘价下穿 50 日均线（MA50 69.29）。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "PKW",
+    "message": "当日成交量放大至 50 日均量的 172%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "GEV",
+    "message": "较前一交易日上涨 +5.6%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "GEV",
+    "message": "近 5 个交易日累计上涨 +11.0%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "BE",
+    "message": "较前一交易日上涨 +18.0%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "BE",
+    "message": "近 5 个交易日累计上涨 +35.1%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "V",
+    "message": "当日成交量放大至 50 日均量的 196%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "DE",
+    "message": "近 5 个交易日累计上涨 +8.2%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "CAT",
+    "message": "近 5 个交易日累计上涨 +12.1%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "CAT",
+    "message": "当日成交量放大至 50 日均量的 194%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "VALE",
+    "message": "近 5 个交易日累计上涨 +8.8%。",
+    "createdAt": "2026-11-30T23:04:30Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "IBB",
+    "message": "近 5 个交易日累计上涨 +10.5%。",
+    "createdAt": "2026-11-30T23:04:38Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "IBB",
+    "message": "当日成交量放大至 50 日均量的 199%。",
+    "createdAt": "2026-11-30T23:04:38Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "LLY",
+    "message": "当日成交量放大至 50 日均量的 178%。",
+    "createdAt": "2026-11-30T23:04:38Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "IAU",
+    "message": "当日成交量放大至 50 日均量的 300%。",
+    "createdAt": "2026-11-30T23:04:38Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "COPX",
+    "message": "近 5 个交易日累计上涨 +10.8%。",
+    "createdAt": "2026-11-30T23:04:38Z",
+    "timeLabel": "12/01 07:04"
+  },
+  {
+    "symbol": "TIP",
+    "message": "当日成交量放大至 50 日均量的 194%。",
+    "createdAt": "2026-11-30T23:04:38Z",
+    "timeLabel": "12/01 07:04"
   }
 ]
