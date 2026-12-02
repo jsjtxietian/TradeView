@@ -83,6 +83,32 @@ def test_causal_split_adjustment_and_resumable_sync(tmp_path, monkeypatch) -> No
     assert list(before_split["Close"]) == pytest.approx([1000.0, 1020.0])
 
 
+def test_sync_retries_transient_timeout(tmp_path, monkeypatch) -> None:
+    db_path = tmp_path / "us_daily.sqlite"
+    monkeypatch.setattr(config, "MARKET_DB_FILE", db_path)
+    attempts = {"n": 0}
+
+    def flaky_grouped(day: str, api_key: str | None = None, **kwargs):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise TimeoutError("simulated read timeout")
+        return [{"T": "SPY", "o": 500.0, "h": 505.0, "l": 498.0, "c": 502.0, "v": 10_000_000.0}]
+
+    monkeypatch.setattr(universe, "fetch_grouped_daily_from_massive", flaky_grouped)
+    monkeypatch.setattr(universe.time, "sleep", lambda _: None)
+
+    result = universe.sync_market_range(
+        "2026-01-05",
+        "2026-01-05",
+        api_key="test-key",
+        delay_seconds=0.0,
+        sync_splits=False,
+    )
+    assert attempts["n"] == 2
+    assert result["fetched_sessions"] == 1
+    assert result["bars_written"] == 1
+
+
 def test_cross_sectional_rs_and_market_universe_setup_ranking(cached_data, tmp_path, monkeypatch) -> None:
     db_path = tmp_path / "us_daily.sqlite"
     monkeypatch.setattr(config, "MARKET_DB_FILE", db_path)

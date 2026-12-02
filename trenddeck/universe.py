@@ -107,7 +107,7 @@ def fetch_grouped_daily_from_massive(
         f"{root}/v2/aggs/grouped/locale/us/market/stocks/{session_date}",
         params={"adjusted": "false", "include_otc": "false"},
         headers={"Authorization": f"Bearer {key}"},
-        timeout=45,
+        timeout=90,
     )
     if response.status_code in (401, 403):
         raise ValueError("Massive API key 无效或当前账户无权限访问 Grouped Daily 接口。")
@@ -117,6 +117,8 @@ def fetch_grouped_daily_from_massive(
         raise market.MarketDataRateLimitError(f"Massive API 限流: HTTP 429{hint}。")
     if response.status_code == 404:
         return []
+    if response.status_code >= 500:
+        raise ConnectionError(f"Massive Grouped Daily 服务端临时错误: HTTP {response.status_code}")
     if response.status_code >= 400:
         raise ValueError(f"Massive Grouped Daily 请求失败: HTTP {response.status_code}")
 
@@ -152,7 +154,10 @@ def fetch_splits_from_massive(
     while url:
         if page > 0 and delay_seconds > 0:
             time.sleep(delay_seconds)
-        response = market.get_session().get(url, params=params, headers=headers, timeout=45)
+        response = _request_with_retries(
+            lambda u=url, p=params: market.get_session().get(u, params=p, headers=headers, timeout=90),
+            delay_seconds=delay_seconds,
+        )
         if response.status_code in (401, 403):
             raise ValueError("Massive API key 无效或当前账户无权限访问 Splits 接口。")
         if response.status_code == 429:
@@ -172,6 +177,38 @@ def fetch_splits_from_massive(
         params = None
         page += 1
     return collected
+
+
+def _request_with_retries(
+    fn: Callable[[], Any],
+    *,
+    delay_seconds: float = 12.5,
+    max_retries: int = 4,
+    label: str = "Massive request",
+    progress: Callable[[str], None] | None = None,
+) -> Any:
+    """Retry transient network timeouts, connection resets, 5xx and 429 errors."""
+    for attempt in range(max_retries + 1):
+        try:
+            return fn()
+        except market.MarketDataRateLimitError as exc:
+            if attempt >= max_retries:
+                raise
+            wait = max(delay_seconds, 60.0)
+            if progress:
+                progress(f"{label}: {exc} retrying in {wait:.0f}s ({attempt + 1}/{max_retries})")
+            time.sleep(wait)
+        except ValueError:
+            raise
+        except Exception as exc:
+            if attempt >= max_retries:
+                raise
+            wait = min(120.0, max(delay_seconds, 10.0) * (attempt + 1))
+            if progress:
+                progress(
+                    f"{label}: transient {type(exc).__name__} ({exc}); retrying in {wait:.0f}s ({attempt + 1}/{max_retries})"
+                )
+            time.sleep(wait)
 
 
 def _clean_grouped_rows(session_date: str, raw_rows: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
@@ -398,14 +435,12 @@ def sync_market_range(
             break
         if requests_used > 0 and delay_seconds > 0:
             time.sleep(delay_seconds)
-        try:
-            raw = fetch_grouped_daily_from_massive(day, key)
-        except market.MarketDataRateLimitError:
-            wait = max(delay_seconds, 60.0)
-            if progress:
-                progress(f"Rate limited on {day}; sleeping {wait:.0f}s before retry...")
-            time.sleep(wait)
-            raw = fetch_grouped_daily_from_massive(day, key)
+        raw = _request_with_retries(
+            lambda d=day: fetch_grouped_daily_from_massive(d, key),
+            delay_seconds=delay_seconds,
+            label=day,
+            progress=progress,
+        )
         requests_used += 1
         count = save_grouped_daily(day, raw, db_path=path)
         bars_written += count
@@ -420,11 +455,16 @@ def sync_market_range(
     if sync_splits and (max_requests is None or requests_used < max_requests):
         if requests_used > 0 and delay_seconds > 0:
             time.sleep(delay_seconds)
-        raw_splits = fetch_splits_from_massive(
-            start_date,
-            end_date,
-            key,
+        raw_splits = _request_with_retries(
+            lambda: fetch_splits_from_massive(
+                start_date,
+                end_date,
+                key,
+                delay_seconds=delay_seconds,
+            ),
             delay_seconds=delay_seconds,
+            label="splits",
+            progress=progress,
         )
         requests_used += 1
         splits_saved = save_splits(raw_splits, db_path=path)
