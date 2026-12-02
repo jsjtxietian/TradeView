@@ -7,6 +7,7 @@ from typing import Any
 import pandas as pd
 
 from trenddeck import market, storage
+from trenddeck import universe as market_universe
 from trenddeck.queries import latest_date, read_history, valid_date, valid_symbol
 from trenddeck.setups.engine import score_setup
 from trenddeck.setups.explanations import conditions_markdown, score_reasons
@@ -19,9 +20,26 @@ def valid_setup_type(setup_type: str) -> str:
     return setup_type
 
 
+def _read_setup_history(
+    symbol: str,
+    as_of: str | None = None,
+    *,
+    prefer_market: bool = False,
+) -> pd.DataFrame:
+    if prefer_market:
+        frame = market_universe.load_market_history(symbol, as_of)
+        if not frame.empty:
+            return frame
+        return read_history(symbol, as_of)
+    frame = read_history(symbol, as_of)
+    if not frame.empty:
+        return frame
+    return market_universe.load_market_history(symbol, as_of)
+
+
 def universe_symbols(symbols: list[str] | None, universe: str = "watchlist") -> list[str]:
-    if universe not in {"watchlist", "cache"}:
-        raise ValueError("universe must be watchlist or cache")
+    if universe not in {"watchlist", "cache", "market"}:
+        raise ValueError("universe must be watchlist, cache, or market")
     if symbols:
         if len(symbols) > 200:
             raise ValueError("At most 200 symbols")
@@ -32,6 +50,9 @@ def universe_symbols(symbols: list[str] | None, universe: str = "watchlist") -> 
             for p in market.STOCK_DIR.glob("*_3y_history.csv")
             if not p.name.startswith("SPY_")
         )
+    if universe == "market":
+        _, candidates, _ = market_universe.select_market_scan_candidates()
+        return candidates
     return [s for s in storage.load_configured_watchlist_symbols() if s != "SPY"]
 
 
@@ -86,7 +107,8 @@ def get_setup_report(
 ) -> dict[str, Any]:
     valid_setup_type(setup_type)
     symbol, as_of = valid_symbol(symbol), valid_date(as_of)
-    stock, benchmark = read_history(symbol, as_of), read_history("SPY", as_of)
+    stock = _read_setup_history(symbol, as_of)
+    benchmark = _read_setup_history("SPY", as_of)
     if stock.empty:
         raise ValueError(f"No cached bars for {symbol} at this cutoff")
     cutoff = latest_date(stock)
@@ -169,15 +191,24 @@ def get_setup_rankings(
     model = load_model(model_version)
     if not 1 <= limit <= 100 or not 0 <= offset <= 10000:
         raise ValueError("limit must be 1..100; offset 0..10000")
-    selected = universe_symbols(symbols, universe)
-    benchmark = read_history("SPY", as_of)
+    use_market_store = universe == "market" and not symbols
+    rs_ratings: dict[str, dict[str, float | int]] = {}
+    if use_market_store:
+        session, selected, rs_ratings = market_universe.select_market_scan_candidates(
+            as_of,
+            setup_type=setup_type,
+        )
+        benchmark = _read_setup_history("SPY", session, prefer_market=True)
+    else:
+        selected = universe_symbols(symbols, universe)
+        benchmark = read_history("SPY", as_of)
     if benchmark.empty:
         raise ValueError("SPY cache required to establish a common ranking session")
     session = latest_date(benchmark)
     rows, excluded = [], []
     for symbol in selected:
         try:
-            frame = read_history(symbol, session)
+            frame = _read_setup_history(symbol, session, prefer_market=use_market_store)
             if frame.empty:
                 excluded.append({"symbol": symbol, "reason": "missing"})
                 continue
@@ -231,6 +262,8 @@ def get_setup_rankings(
             item["pullback"] = compact_context(row)
         else:
             item.update(_compact_ranking_base_fields(row))
+        if use_market_store and row["symbol"] in rs_ratings:
+            item["rs_rating"] = int(rs_ratings[row["symbol"]]["rs_rating"])
         if include_details:
             item["details"] = row
         items.append(item)
@@ -251,6 +284,8 @@ def get_setup_rankings(
         "conditions_markdown": conditions_markdown(model),
         "next_offset": offset + limit if offset + limit < len(rows) else None,
     }
+    if use_market_store:
+        response["market_rs_universe_size"] = len(rs_ratings)
     if include_details:
         response["details"] = {
             "universe": selected,

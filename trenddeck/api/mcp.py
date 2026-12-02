@@ -139,14 +139,17 @@ def _register_read_tools(server: FastMCP) -> None:
         include_details: bool = False,
         setup_type: str = "base",
     ) -> dict[str, Any]:
-        """Rank current watchlist or universe='cache' on a common cached SPY session.
+        """Rank current watchlist, universe='cache', or universe='market' (local
+        Massive/Polygon US-equity SQLite store with 1-99 cross-sectional RS ratings)
+        on a common cached SPY session.
         Explicit symbols override universe membership. Missing/stale/short histories are
         reported in coverage. Historical membership is current, not point-in-time.
         Schema 2 returns top-level market_regime, symbol/rank/score/status/actionable/
         pattern/close/pivot/invalidation_level/risk_to_structure/Chinese reasons plus
-        shared Markdown scoring conditions. include_details adds full per-item
-        diagnostics under details. actionable_only selects ready/confirmed breakouts
-        with qualified prior-advance leadership and structural risk.
+        shared Markdown scoring conditions (and rs_rating for universe='market').
+        include_details adds full per-item diagnostics under details. actionable_only
+        selects ready/confirmed breakouts with qualified prior-advance leadership and
+        structural risk.
         No network, model inference, refresh or writes. Follow next_offset for more rows.
         setup_type='pullback' orders by observation stage then symbol, not a quality
         score. score is null; inspect actionable, pullback and reasons.

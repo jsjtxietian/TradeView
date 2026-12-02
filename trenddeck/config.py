@@ -19,6 +19,11 @@ _data_root = Path(os.environ.get("TRENDDECK_DATA_DIR", "data")).expanduser()
 DATA_DIR = (_data_root if _data_root.is_absolute() else PROJECT_ROOT / _data_root).resolve()
 STOCK_DIR = DATA_DIR / "stock"
 TRADE_DIR = DATA_DIR / "trade"
+MARKET_DIR = LOCAL_DIR / "market"
+MARKET_DB_FILE = Path(
+    os.environ.get("TRENDDECK_MARKET_DB", str(MARKET_DIR / "us_daily.sqlite"))
+).expanduser().resolve()
+MASSIVE_API_BASE_URL = os.environ.get("MASSIVE_API_BASE_URL", "https://api.massive.com").rstrip("/")
 TRADE_FILE = TRADE_DIR / "trades.json"
 LEDGER_FILE = TRADE_DIR / "ledger.json"
 WATCHLIST_FILE = TRADE_DIR / "watchlist.json"

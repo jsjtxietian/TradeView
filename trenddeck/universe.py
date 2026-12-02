@@ -1,0 +1,638 @@
+"""Local US-equity daily bar store powered by Massive (formerly Polygon.io) Grouped Daily.
+
+Raw unadjusted daily OHLCV bars are immutable once fetched and stored in SQLite under
+local/market/us_daily.sqlite (gitignored). Stock splits are stored separately and
+applied causally up to the requested cutoff date on read, so split events never require
+redownloading historical bars.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import time
+from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from trenddeck import config, market
+
+VALID_US_TICKER_RE = re.compile(r"^[A-Z]{1,5}(?:-[A-Z])?$")
+
+
+def get_market_db_path() -> Path:
+    return config.MARKET_DB_FILE
+
+
+def get_massive_api_key() -> str:
+    for name in ("MASSIVE_API_KEY", "POLYGON_API_KEY"):
+        value = market.get_secret(name)
+        if value:
+            return value
+    return ""
+
+
+def normalize_massive_ticker(raw: str) -> str | None:
+    symbol = str(raw or "").strip().upper().replace(".", "-")
+    if not VALID_US_TICKER_RE.fullmatch(symbol):
+        return None
+    return symbol
+
+
+def _connect(db_path: Path | None = None, *, read_only: bool = False) -> sqlite3.Connection:
+    path = db_path or get_market_db_path()
+    if read_only:
+        if not path.exists():
+            raise FileNotFoundError(str(path))
+        conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=30)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(path), timeout=30)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        _init_schema(conn)
+    return conn
+
+
+def _init_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS sessions (
+            session_date TEXT PRIMARY KEY,
+            bar_count INTEGER NOT NULL,
+            fetched_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS daily_bars (
+            symbol TEXT NOT NULL,
+            session_date TEXT NOT NULL,
+            open REAL NOT NULL,
+            high REAL NOT NULL,
+            low REAL NOT NULL,
+            close REAL NOT NULL,
+            volume REAL NOT NULL,
+            PRIMARY KEY (symbol, session_date)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS idx_daily_bars_date ON daily_bars (session_date);
+        CREATE TABLE IF NOT EXISTS splits (
+            symbol TEXT NOT NULL,
+            execution_date TEXT NOT NULL,
+            split_from REAL NOT NULL,
+            split_to REAL NOT NULL,
+            PRIMARY KEY (symbol, execution_date)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        """
+    )
+
+
+def fetch_grouped_daily_from_massive(
+    session_date: str,
+    api_key: str | None = None,
+    *,
+    base_url: str | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch one day's raw unadjusted US-equity grouped daily bars (1 HTTP call)."""
+    key = (api_key or get_massive_api_key()).strip()
+    if not key:
+        raise ValueError("未配置 MASSIVE_API_KEY（或 POLYGON_API_KEY）。")
+    root = (base_url or config.MASSIVE_API_BASE_URL).rstrip("/")
+    response = market.get_session().get(
+        f"{root}/v2/aggs/grouped/locale/us/market/stocks/{session_date}",
+        params={"adjusted": "false", "include_otc": "false"},
+        headers={"Authorization": f"Bearer {key}"},
+        timeout=45,
+    )
+    if response.status_code in (401, 403):
+        raise ValueError("Massive API key 无效或当前账户无权限访问 Grouped Daily 接口。")
+    if response.status_code == 429:
+        retry_after = str(response.headers.get("Retry-After", "")).strip()
+        hint = f"，Retry-After: {retry_after}" if retry_after else ""
+        raise market.MarketDataRateLimitError(f"Massive API 限流: HTTP 429{hint}。")
+    if response.status_code == 404:
+        return []
+    if response.status_code >= 400:
+        raise ValueError(f"Massive Grouped Daily 请求失败: HTTP {response.status_code}")
+
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise ValueError("Massive Grouped Daily 返回了无效 JSON。")
+    results = payload.get("results") or []
+    return results if isinstance(results, list) else []
+
+
+def fetch_splits_from_massive(
+    start_date: str,
+    end_date: str,
+    api_key: str | None = None,
+    *,
+    base_url: str | None = None,
+    delay_seconds: float = 0.0,
+) -> list[dict[str, Any]]:
+    """Fetch US stock split events in [start_date, end_date], following pagination."""
+    key = (api_key or get_massive_api_key()).strip()
+    if not key:
+        raise ValueError("未配置 MASSIVE_API_KEY（或 POLYGON_API_KEY）。")
+    root = (base_url or config.MASSIVE_API_BASE_URL).rstrip("/")
+    url: str | None = f"{root}/v3/reference/splits"
+    params: dict[str, str] | None = {
+        "execution_date.gte": start_date,
+        "execution_date.lte": end_date,
+        "limit": "1000",
+    }
+    headers = {"Authorization": f"Bearer {key}"}
+    collected: list[dict[str, Any]] = []
+    page = 0
+    while url:
+        if page > 0 and delay_seconds > 0:
+            time.sleep(delay_seconds)
+        response = market.get_session().get(url, params=params, headers=headers, timeout=45)
+        if response.status_code in (401, 403):
+            raise ValueError("Massive API key 无效或当前账户无权限访问 Splits 接口。")
+        if response.status_code == 429:
+            retry_after = str(response.headers.get("Retry-After", "")).strip()
+            hint = f"，Retry-After: {retry_after}" if retry_after else ""
+            raise market.MarketDataRateLimitError(f"Massive Splits API 限流: HTTP 429{hint}。")
+        if response.status_code >= 400:
+            raise ValueError(f"Massive Splits 请求失败: HTTP {response.status_code}")
+        payload = response.json()
+        if not isinstance(payload, dict):
+            break
+        results = payload.get("results") or []
+        if isinstance(results, list):
+            collected.extend(item for item in results if isinstance(item, dict))
+        next_url = str(payload.get("next_url") or "").strip()
+        url = next_url or None
+        params = None
+        page += 1
+    return collected
+
+
+def _clean_grouped_rows(session_date: str, raw_rows: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+    rows: list[tuple[Any, ...]] = []
+    for item in raw_rows:
+        symbol = normalize_massive_ticker(item.get("T", ""))
+        if not symbol:
+            continue
+        try:
+            o = float(item["o"])
+            h = float(item["h"])
+            lo = float(item["l"])
+            c = float(item["c"])
+            v = float(item["v"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not np.isfinite([o, h, lo, c, v]).all():
+            continue
+        if o <= 0 or h <= 0 or lo <= 0 or c <= 0 or v < 0:
+            continue
+        if h < max(o, c, lo) or lo > min(o, c, h):
+            continue
+        rows.append((symbol, session_date, o, h, lo, c, v))
+    return rows
+
+
+def save_grouped_daily(
+    session_date: str,
+    raw_rows: list[dict[str, Any]],
+    *,
+    db_path: Path | None = None,
+) -> int:
+    rows = _clean_grouped_rows(session_date, raw_rows)
+    fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with _connect(db_path) as conn:
+        if rows:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO daily_bars (symbol, session_date, open, high, low, close, volume)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO sessions (session_date, bar_count, fetched_at)
+            VALUES (?, ?, ?)
+            """,
+            (session_date, len(rows), fetched_at),
+        )
+    return len(rows)
+
+
+def save_splits(
+    raw_splits: list[dict[str, Any]],
+    *,
+    db_path: Path | None = None,
+) -> int:
+    rows: list[tuple[Any, ...]] = []
+    for item in raw_splits:
+        symbol = normalize_massive_ticker(item.get("ticker", ""))
+        execution_date = str(item.get("execution_date") or "").strip()[:10]
+        if not symbol or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", execution_date):
+            continue
+        try:
+            split_from = float(item["split_from"])
+            split_to = float(item["split_to"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not np.isfinite([split_from, split_to]).all() or split_from <= 0 or split_to <= 0:
+            continue
+        rows.append((symbol, execution_date, split_from, split_to))
+    with _connect(db_path) as conn:
+        if rows:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO splits (symbol, execution_date, split_from, split_to)
+                VALUES (?, ?, ?, ?)
+                """,
+                rows,
+            )
+    return len(rows)
+
+
+def get_market_store_status(db_path: Path | None = None) -> dict[str, Any]:
+    path = db_path or get_market_db_path()
+    if not path.exists():
+        return {
+            "available": False,
+            "path": str(path),
+            "trading_sessions": 0,
+            "earliest_session": None,
+            "latest_session": None,
+            "splits_count": 0,
+        }
+    with _connect(path, read_only=True) as conn:
+        row = conn.execute(
+            "SELECT COUNT(*), MIN(session_date), MAX(session_date) FROM sessions WHERE bar_count > 0"
+        ).fetchone()
+        splits_count = conn.execute("SELECT COUNT(*) FROM splits").fetchone()[0]
+    return {
+        "available": bool(row and row[0] > 0),
+        "path": str(path),
+        "trading_sessions": int(row[0] or 0) if row else 0,
+        "earliest_session": row[1] if row else None,
+        "latest_session": row[2] if row else None,
+        "splits_count": int(splits_count or 0),
+    }
+
+
+def list_trading_sessions(
+    end_date: str | None = None,
+    *,
+    db_path: Path | None = None,
+) -> list[str]:
+    path = db_path or get_market_db_path()
+    if not path.exists():
+        return []
+    with _connect(path, read_only=True) as conn:
+        if end_date:
+            rows = conn.execute(
+                "SELECT session_date FROM sessions WHERE bar_count > 0 AND session_date <= ? ORDER BY session_date ASC",
+                (end_date,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT session_date FROM sessions WHERE bar_count > 0 ORDER BY session_date ASC"
+            ).fetchall()
+    return [str(r[0]) for r in rows]
+
+
+def load_market_history(
+    symbol: str,
+    end_date: str | None = None,
+    *,
+    db_path: Path | None = None,
+) -> pd.DataFrame:
+    """Load one symbol's history from the Massive SQLite store with causal split adjustment."""
+    path = db_path or get_market_db_path()
+    if not path.exists():
+        return pd.DataFrame()
+    normalized = normalize_massive_ticker(symbol)
+    if not normalized:
+        return pd.DataFrame()
+    with _connect(path, read_only=True) as conn:
+        if end_date:
+            bars = conn.execute(
+                """
+                SELECT session_date, open, high, low, close, volume
+                FROM daily_bars
+                WHERE symbol = ? AND session_date <= ?
+                ORDER BY session_date ASC
+                """,
+                (normalized, end_date),
+            ).fetchall()
+        else:
+            bars = conn.execute(
+                """
+                SELECT session_date, open, high, low, close, volume
+                FROM daily_bars
+                WHERE symbol = ?
+                ORDER BY session_date ASC
+                """,
+                (normalized,),
+            ).fetchall()
+        if not bars:
+            return pd.DataFrame()
+        cutoff = str(bars[-1][0])
+        splits = conn.execute(
+            """
+            SELECT execution_date, split_from, split_to
+            FROM splits
+            WHERE symbol = ? AND execution_date <= ?
+            ORDER BY execution_date ASC
+            """,
+            (normalized, cutoff),
+        ).fetchall()
+
+    frame = pd.DataFrame(bars, columns=["Date", "Open", "High", "Low", "Close", "Volume"])
+    if splits:
+        date_strings = frame["Date"].to_numpy(dtype=str)
+        factor = np.ones(len(frame), dtype=float)
+        for execution_date, split_from, split_to in splits:
+            if split_from > 0 and split_to > 0:
+                mask = date_strings < str(execution_date)
+                factor[mask] *= float(split_from) / float(split_to)
+        for col in ("Open", "High", "Low", "Close"):
+            frame[col] = frame[col].to_numpy(dtype=float) * factor
+        frame["Volume"] = frame["Volume"].to_numpy(dtype=float) / factor
+    frame["Date"] = pd.to_datetime(frame["Date"]).dt.tz_localize(None)
+    frame["PriceMode"] = "adjusted"
+    return frame.reset_index(drop=True)
+
+
+def sync_market_range(
+    start_date: str,
+    end_date: str,
+    *,
+    api_key: str | None = None,
+    db_path: Path | None = None,
+    delay_seconds: float = 12.5,
+    max_requests: int | None = None,
+    sync_splits: bool = True,
+    progress: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """Resumably sync business days in [start_date, end_date] (newest first) + splits."""
+    key = (api_key or get_massive_api_key()).strip()
+    if not key:
+        raise ValueError("未配置 MASSIVE_API_KEY（或 POLYGON_API_KEY）。")
+    path = db_path or get_market_db_path()
+    with _connect(path) as conn:
+        existing = {str(r[0]) for r in conn.execute("SELECT session_date FROM sessions").fetchall()}
+
+    dates = [d.strftime("%Y-%m-%d") for d in pd.bdate_range(start_date, end_date)]
+    pending = [d for d in reversed(dates) if d not in existing]
+
+    requests_used = 0
+    fetched_sessions = 0
+    holidays = 0
+    bars_written = 0
+
+    for day in pending:
+        if max_requests is not None and requests_used >= max_requests:
+            break
+        if requests_used > 0 and delay_seconds > 0:
+            time.sleep(delay_seconds)
+        try:
+            raw = fetch_grouped_daily_from_massive(day, key)
+        except market.MarketDataRateLimitError:
+            wait = max(delay_seconds, 60.0)
+            if progress:
+                progress(f"Rate limited on {day}; sleeping {wait:.0f}s before retry...")
+            time.sleep(wait)
+            raw = fetch_grouped_daily_from_massive(day, key)
+        requests_used += 1
+        count = save_grouped_daily(day, raw, db_path=path)
+        bars_written += count
+        if count > 0:
+            fetched_sessions += 1
+        else:
+            holidays += 1
+        if progress:
+            progress(f"{day}: {count} bars saved (requests={requests_used})")
+
+    splits_saved = 0
+    if sync_splits and (max_requests is None or requests_used < max_requests):
+        if requests_used > 0 and delay_seconds > 0:
+            time.sleep(delay_seconds)
+        raw_splits = fetch_splits_from_massive(
+            start_date,
+            end_date,
+            key,
+            delay_seconds=delay_seconds,
+        )
+        requests_used += 1
+        splits_saved = save_splits(raw_splits, db_path=path)
+        with _connect(path) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('last_splits_sync_end', ?)",
+                (end_date,),
+            )
+        if progress:
+            progress(f"Splits [{start_date}..{end_date}]: {splits_saved} events saved")
+
+    return {
+        "start_date": start_date,
+        "end_date": end_date,
+        "requests_used": requests_used,
+        "fetched_sessions": fetched_sessions,
+        "holidays_recorded": holidays,
+        "skipped_existing": len(dates) - len(pending),
+        "remaining_dates": max(0, len(pending) - fetched_sessions - holidays),
+        "bars_written": bars_written,
+        "splits_saved": splits_saved,
+        "status": get_market_store_status(path),
+    }
+
+
+def _cumulative_split_factors(
+    conn: sqlite3.Connection,
+    cutoff_date: str,
+) -> dict[str, list[tuple[str, float]]]:
+    rows = conn.execute(
+        """
+        SELECT symbol, execution_date, split_from, split_to
+        FROM splits
+        WHERE execution_date <= ?
+        ORDER BY execution_date ASC
+        """,
+        (cutoff_date,),
+    ).fetchall()
+    by_symbol: dict[str, list[tuple[str, float]]] = {}
+    for symbol, execution_date, split_from, split_to in rows:
+        if split_from > 0 and split_to > 0:
+            by_symbol.setdefault(str(symbol), []).append(
+                (str(execution_date), float(split_from) / float(split_to))
+            )
+    return by_symbol
+
+
+def _split_factor_between(
+    events: list[tuple[str, float]] | None,
+    bar_date: str,
+) -> float:
+    if not events:
+        return 1.0
+    factor = 1.0
+    for execution_date, ratio in events:
+        if bar_date < execution_date:
+            factor *= ratio
+    return factor
+
+
+def compute_market_rs_ratings(
+    session_date: str | None = None,
+    *,
+    min_price: float = 5.0,
+    min_dollar_volume: float = 10_000_000.0,
+    db_path: Path | None = None,
+) -> tuple[str, dict[str, dict[str, float | int]]]:
+    """Compute cross-sectional IBD-style 1-99 RS percentiles across the local US market store."""
+    path = db_path or get_market_db_path()
+    sessions = list_trading_sessions(session_date, db_path=path)
+    if len(sessions) < 253:
+        raise ValueError(
+            f"Local market store needs at least 253 trading sessions (currently {len(sessions)}). "
+            "Run scripts/sync-market-massive.py first."
+        )
+    target = sessions[-1]
+    checkpoints = {
+        63: sessions[-64],
+        126: sessions[-127],
+        189: sessions[-190],
+        252: sessions[-253],
+    }
+    vol_window_start = sessions[-20]
+    needed_dates = [target, *checkpoints.values()]
+    placeholders = ",".join("?" for _ in needed_dates)
+
+    with _connect(path, read_only=True) as conn:
+        splits_by_symbol = _cumulative_split_factors(conn, target)
+        # Filter to liquid stocks over the latest 20 sessions (dollar volume is split-invariant).
+        liquid_rows = conn.execute(
+            """
+            SELECT symbol, AVG(close * volume) AS avg_dv, COUNT(*) AS n
+            FROM daily_bars
+            WHERE session_date >= ? AND session_date <= ?
+            GROUP BY symbol
+            HAVING n >= 18 AND avg_dv >= ?
+            """,
+            (vol_window_start, target, float(min_dollar_volume)),
+        ).fetchall()
+        liquid_dv = {str(sym): float(dv) for sym, dv, _ in liquid_rows}
+        if not liquid_dv:
+            return target, {}
+
+        price_rows = conn.execute(
+            f"""
+            SELECT symbol, session_date, close
+            FROM daily_bars
+            WHERE session_date IN ({placeholders})
+            """,
+            needed_dates,
+        ).fetchall()
+
+    prices_by_symbol: dict[str, dict[str, float]] = {}
+    for symbol, day, close in price_rows:
+        sym = str(symbol)
+        if sym in liquid_dv:
+            prices_by_symbol.setdefault(sym, {})[str(day)] = float(close)
+
+    scored: list[tuple[str, float, float, float]] = []
+    weights = ((63, 0.4), (126, 0.2), (189, 0.2), (252, 0.2))
+    for sym, price_map in prices_by_symbol.items():
+        latest_close = price_map.get(target)
+        if latest_close is None or latest_close < min_price:
+            continue
+        events = splits_by_symbol.get(sym)
+        weighted = 0.0
+        complete = True
+        for horizon, weight in weights:
+            day = checkpoints[horizon]
+            raw_base = price_map.get(day)
+            if raw_base is None or raw_base <= 0:
+                complete = False
+                break
+            adj_base = raw_base * _split_factor_between(events, day)
+            if adj_base <= 0:
+                complete = False
+                break
+            weighted += (latest_close / adj_base - 1.0) * weight
+        if complete and np.isfinite(weighted):
+            scored.append((sym, weighted, latest_close, liquid_dv[sym]))
+
+    if not scored:
+        return target, {}
+
+    scored.sort(key=lambda item: (item[1], item[0]))
+    total = len(scored)
+    ratings: dict[str, dict[str, float | int]] = {}
+    for rank_idx, (sym, weighted, latest_close, dv) in enumerate(scored):
+        pct = 99 if total == 1 else int(np.clip(np.floor(rank_idx / (total - 1) * 98) + 1, 1, 99))
+        ratings[sym] = {
+            "rs_rating": pct,
+            "weighted_return": round(float(weighted), 4),
+            "close": round(float(latest_close), 4),
+            "avg_dollar_volume_20": round(float(dv), 2),
+        }
+    return target, ratings
+
+
+def select_market_scan_candidates(
+    session_date: str | None = None,
+    *,
+    setup_type: str = "base",
+    min_price: float = 5.0,
+    min_dollar_volume: float = 10_000_000.0,
+    min_rs_rating: int = 70,
+    max_candidates: int = 300,
+    db_path: Path | None = None,
+) -> tuple[str, list[str], dict[str, dict[str, float | int]]]:
+    """Fast SQLite pre-filter to pick liquid leaders before running full causal setup scoring."""
+    path = db_path or get_market_db_path()
+    target, ratings = compute_market_rs_ratings(
+        session_date,
+        min_price=min_price,
+        min_dollar_volume=min_dollar_volume,
+        db_path=path,
+    )
+    if not ratings:
+        return target, [], {}
+
+    sessions = list_trading_sessions(target, db_path=path)
+    window_start = sessions[-253]
+    with _connect(path, read_only=True) as conn:
+        counts = dict(
+            conn.execute(
+                """
+                SELECT symbol, COUNT(*)
+                FROM daily_bars
+                WHERE session_date >= ? AND session_date <= ?
+                GROUP BY symbol
+                """,
+                (window_start, target),
+            ).fetchall()
+        )
+
+    if setup_type == "pullback":
+        pool = [
+            sym
+            for sym in ratings
+            if sym != "SPY" and int(counts.get(sym, 0)) >= 253
+        ]
+        pool.sort(key=lambda sym: (-int(ratings[sym]["rs_rating"]), -float(ratings[sym]["avg_dollar_volume_20"]), sym))
+    else:
+        pool = [
+            sym
+            for sym, info in ratings.items()
+            if sym != "SPY"
+            and int(counts.get(sym, 0)) >= 253
+            and int(info["rs_rating"]) >= min_rs_rating
+        ]
+        pool.sort(key=lambda sym: (-int(ratings[sym]["rs_rating"]), -float(ratings[sym]["weighted_return"]), sym))
+    return target, pool[:max_candidates], ratings
