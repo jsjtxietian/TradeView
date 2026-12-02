@@ -38,6 +38,7 @@ from trenddeck.market import (
     load_history,
     set_cached,
 )
+from trenddeck.setups.risk import exit_risk_context
 from trenddeck.utils import (
     fmt_price,
     fmt_signed_pct,
@@ -276,6 +277,28 @@ def analyze_frames(
             for item in advanced_trend_checks
         ]
     )
+    prev_close_series = history["Close"].shift(1)
+    true_range = pd.concat(
+        [
+            history["High"] - history["Low"],
+            (history["High"] - prev_close_series).abs(),
+            (history["Low"] - prev_close_series).abs(),
+        ],
+        axis=1,
+    ).max(axis=1)
+    trp_array = (true_range / prev_close_series).replace([np.inf, -np.inf], np.nan).fillna(0.0).to_numpy(dtype=float)
+    exit_risk = exit_risk_context(
+        history["Close"].to_numpy(dtype=float),
+        history["High"].to_numpy(dtype=float),
+        history["Low"].to_numpy(dtype=float),
+        history["Volume"].fillna(0.0).to_numpy(dtype=float),
+        trp_array,
+        {
+            20: history["MA20"].to_numpy(dtype=float),
+            50: history["MA50"].to_numpy(dtype=float),
+        },
+        len(history) - 1,
+    )
     result = {
         **summary_fields,
         "advancedTrendPassCount": advanced_trend_pass_count,
@@ -283,6 +306,7 @@ def analyze_frames(
         "advancedTrendStatus": advanced_trend_status,
         "rsScore": None if rs_score is None else round(float(rs_score), 1),
         "rsDetail": rs_detail,
+        "exitRisk": exit_risk,
         "sourceNotes": [
             note
             for note in [

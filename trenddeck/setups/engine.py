@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from trenddeck.setups.model import SetupModel, load_model
-from trenddeck.setups.risk import relative_context, structure_risk
+from trenddeck.setups.risk import exit_risk_context, relative_context, structure_risk
 from trenddeck.setups.validity import base_validity
 
 MIN_BARS = 253
@@ -97,7 +97,7 @@ class SetupSeries:
         )
         self.swings = confirmed_swings(self.c, np.asarray(self.threshold))
         # Separate base-scale contractions from the finer swings used for damage.
-        coarse = np.clip(pd.Series(self.trp).rolling(20, min_periods=1).mean() * 2.5, 0.03, 0.15)
+        coarse = np.clip(pd.Series(self.trp).rolling(20, min_periods=1).mean() * 1.8, 0.025, 0.12)
         self.base_swings = confirmed_swings(self.c, np.asarray(coarse))
         self.benchmark = clean_history(benchmark) if benchmark is not None else pd.DataFrame()
         self.price_mode = str(f.PriceMode.iloc[-1]) if len(f) and "PriceMode" in f else "unknown"
@@ -147,6 +147,9 @@ class SetupSeries:
         quality = unit(units, self.p["prior_advance_min_atr"], self.p["prior_advance_full_atr"])
         # A single jump is not yet an established trend. Gap setups have their own route.
         quality *= unit(peak - trough, 3, 10)
+        # Temper ultra-low-volatility drifts so real advances outscore tiny absolute gains
+        # without blacklisting low-volatility ETFs from qualifying.
+        quality *= 0.65 + 0.35 * unit(runup, 0.05, 0.20)
         return {
             "prior_advance_return": runup,
             "prior_advance_atr_units": units,
@@ -438,6 +441,17 @@ class SetupSeries:
         }
         result["invalidation"] = base_validity(self, i, g, result["invalidation_level"])
         result["right_side"] = right_side
+        result["exit_risk"] = exit_risk_context(
+            c,
+            h,
+            low,
+            v,
+            self.trp,
+            self.ma,
+            i,
+            pivot=pivot if has_base else None,
+            recent_breakout=bool(has_base and g.get("breakout_session")),
+        )
         return result
 
 

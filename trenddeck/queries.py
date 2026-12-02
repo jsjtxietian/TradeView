@@ -13,7 +13,7 @@ import pandas as pd
 from trenddeck import market, storage
 from trenddeck.alerts import load_alert_log, prune_alert_snapshot
 from trenddeck.analysis import analyze_frames, build_summary_fields, serialize_history
-from trenddeck.config import DEFAULT_BENCHMARK, DEFAULT_HISTORY_PERIOD
+from trenddeck.config import DEFAULT_BENCHMARK, DEFAULT_HISTORY_PERIOD, SECTOR_THEME_ETFS
 from trenddeck.indicators import (
     BASE_TREND_SPECS,
     AnalysisContext,
@@ -259,6 +259,58 @@ def benchmark_market_regime(frame: pd.DataFrame) -> str:
     return "uptrend" if close.iloc[-1] > close.tail(50).mean() > close.tail(200).mean() else "mixed_or_weak"
 
 
+def build_sector_leadership(benchmark: pd.DataFrame, session_date: str) -> dict[str, Any]:
+    """Rank locally cached sector/theme ETFs versus SPY up to session_date (zero network calls)."""
+    if benchmark.empty:
+        return {"available": 0, "leaders": [], "laggards": []}
+    bench = benchmark[["Date", "Close"]].rename(columns={"Close": "BenchClose"})
+    rows: list[dict[str, Any]] = []
+    for symbol, (label, category) in SECTOR_THEME_ETFS.items():
+        try:
+            frame = read_history(symbol, session_date)
+        except ValueError:
+            continue
+        if frame.empty or latest_date(frame) != session_date:
+            continue
+        aligned = frame[["Date", "Close"]].merge(bench, on="Date", how="inner")
+        if len(aligned) < 64:
+            continue
+        tail = aligned.tail(64)
+        s = tail["Close"].to_numpy(dtype=float)
+        b = tail["BenchClose"].to_numpy(dtype=float)
+        if not (s[0] > 0 and s[-22] > 0 and s[-1] > 0 and b[0] > 0 and b[-22] > 0 and b[-1] > 0):
+            continue
+        ret21 = float(s[-1] / s[-22] - 1)
+        ret63 = float(s[-1] / s[0] - 1)
+        rel21 = float((s[-1] / s[-22]) / (b[-1] / b[-22]) - 1)
+        rel63 = float((s[-1] / s[0]) / (b[-1] / b[0]) - 1)
+        rs = s / b
+        daily_chg = float(s[-1] / s[-2] - 1) if s[-2] > 0 else None
+        above_ma50 = bool(len(frame) >= 50 and frame["Close"].iloc[-1] > frame["Close"].tail(50).mean())
+        rows.append(
+            {
+                "symbol": symbol,
+                "label": label,
+                "category": category,
+                "latestClose": round(float(s[-1]), 4),
+                "dailyChangePct": None if daily_chg is None else round(daily_chg, 4),
+                "return21": round(ret21, 4),
+                "return63": round(ret63, 4),
+                "relReturn21": round(rel21, 4),
+                "relReturn63": round(rel63, 4),
+                "aboveMA50": above_ma50,
+                "regime": benchmark_market_regime(frame),
+                "rsNewHigh63": bool(rs[-1] >= rs.max()),
+            }
+        )
+    rows.sort(key=lambda item: (-item["relReturn63"], -item["relReturn21"], item["symbol"]))
+    return {
+        "available": len(rows),
+        "leaders": rows[:5],
+        "laggards": list(reversed(rows[-3:])) if len(rows) > 5 else [],
+    }
+
+
 def get_daily_changes(
     session_date: str | None = None,
     symbols: list[str] | None = None,
@@ -396,6 +448,7 @@ def get_daily_changes(
         "snapshot_id": fingerprint,
         "market": market_summary,
         "breadth": breadth,
+        "sectorLeadership": build_sector_leadership(benchmark, session_date),
         "coverage": {
             "requested": len(universe),
             "available": available,

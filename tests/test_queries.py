@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -418,3 +419,28 @@ def test_distribution_days_and_breadth_independent_of_include_unchanged(cached_d
     changed_only = queries.get_daily_changes(include_unchanged=False)
     assert all_items["breadth"] == changed_only["breadth"]
     assert all_items["breadth"]["available"] == all_items["coverage"]["available"]
+    assert "sectorLeadership" in all_items
+    assert all_items["sectorLeadership"]["available"] == 0
+
+    # Add two cached sector ETFs (SMH strong, XLE weak) and verify ranking without network calls.
+    spy = pd.read_csv(cached_data["cache"] / "SPY_3y_history.csv")
+    smh = spy.copy()
+    smh["Close"] = spy["Close"] * np.linspace(1.0, 1.35, len(spy))
+    smh["Open"] = smh["Close"]
+    smh["High"] = smh["Close"] * 1.01
+    smh["Low"] = smh["Close"] * 0.99
+    smh.to_csv(cached_data["cache"] / "SMH_3y_history.csv", index=False)
+
+    xle = spy.copy()
+    xle["Close"] = spy["Close"] * np.linspace(1.0, 0.85, len(spy))
+    xle["Open"] = xle["Close"]
+    xle["High"] = xle["Close"] * 1.01
+    xle["Low"] = xle["Close"] * 0.99
+    xle.to_csv(cached_data["cache"] / "XLE_3y_history.csv", index=False)
+
+    with_sectors = queries.get_daily_changes()
+    leaders = with_sectors["sectorLeadership"]["leaders"]
+    assert with_sectors["sectorLeadership"]["available"] == 2
+    assert [row["symbol"] for row in leaders] == ["SMH", "XLE"]
+    assert leaders[0]["relReturn63"] > leaders[1]["relReturn63"]
+    assert leaders[0]["rsNewHigh63"] is True

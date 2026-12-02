@@ -44,3 +44,26 @@ PREFERRED_PRICE_MODE = "adjusted"
 LEGACY_PRICE_MODE = "raw"
 TIINGO_REFRESH_BATCH_SIZE = 50
 ALERT_TIMEZONE = timezone(timedelta(hours=8))
+SECTOR_THEME_ETFS: dict[str, tuple[str, str]] = {
+    "QQQ": ("纳指100", "broad"),
+    "IWM": ("罗素2000", "broad"),
+    "MDY": ("中盘400", "broad"),
+    "MAGS": ("科技七巨头", "theme"),
+    "SMH": ("半导体", "sector"),
+    "SOXX": ("半导体(费城)", "sector"),
+    "IGV": ("软件", "sector"),
+    "CIBR": ("网络安全", "sector"),
+    "XLE": ("能源", "sector"),
+    "XLF": ("金融", "sector"),
+    "KBWB": ("银行", "sector"),
+    "XLV": ("医疗健康", "sector"),
+    "IBB": ("生物科技", "sector"),
+    "XLY": ("可选消费", "sector"),
+    "XLP": ("必选消费", "sector"),
+    "XHB": ("房屋建筑", "sector"),
+    "ITB": ("住宅建筑", "sector"),
+    "COPX": ("铜矿", "theme"),
+    "IAU": ("黄金", "commodity"),
+    "SLV": ("白银", "commodity"),
+    "TLT": ("长期美债", "rates"),
+}

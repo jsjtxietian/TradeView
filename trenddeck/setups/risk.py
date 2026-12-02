@@ -172,11 +172,26 @@ def relative_context(aligned: pd.DataFrame, p: Mapping[str, float]) -> dict[str,
         if down.sum() >= 5
         else None
     )
+    rs_at_63_high = bool(rs[-1] >= rs.max())
+    price_below_63_high = bool(stock[-1] < stock.max() * 0.98)
+    rs_new_high_before_price = bool(rs_at_63_high and price_below_63_high)
+    rs_126_high = None
+    if len(aligned) >= 126:
+        a126 = aligned.tail(126)
+        s126 = a126.Close_x.to_numpy(float)
+        b126 = a126.Close_y.to_numpy(float)
+        rs126 = s126 / b126
+        rs_126_high = bool(rs126[-1] >= rs126.max())
+        if rs_126_high and s126[-1] < s126.max() * 0.98:
+            rs_new_high_before_price = True
     return {
         "available": True,
         "relative_return_21": change21,
         "rs_log_slope_21": slope21,
         "rs_distance_from_63_high": float(rs[-1] / rs.max() - 1),
+        "rs_at_63_high": rs_at_63_high,
+        "rs_at_126_high": rs_126_high,
+        "rs_new_high_before_price": rs_new_high_before_price,
         "rs_improving_21": bool(change21 > 0 and slope21 > 0),
         "market_drawdown_63": market_dd,
         "stock_drawdown_same_episode": stock_dd,
@@ -187,4 +202,101 @@ def relative_context(aligned: pd.DataFrame, p: Mapping[str, float]) -> dict[str,
         "excessive_relative_damage": bool(active_episode and ratios > p["rs_drawdown_multiplier"]),
         "downside_capture": downside_capture,
         "down_market_sessions": int(down.sum()),
+    }
+
+
+def exit_risk_context(
+    close: np.ndarray,
+    high: np.ndarray,
+    low: np.ndarray,
+    volume: np.ndarray,
+    trp: np.ndarray,
+    ma: dict[int, np.ndarray],
+    index: int,
+    *,
+    pivot: float | None = None,
+    recent_breakout: bool = False,
+) -> dict[str, Any]:
+    """Stateless, causal sell/breakdown risk facts requiring no position bookkeeping."""
+    i = int(index)
+    if i < 0 or i >= len(close) or close[i] <= 0:
+        return {
+            "severity": "unknown",
+            "signals": [],
+            "below_ma50": False,
+            "below_ma50_sessions": 0,
+            "ma50_heavy_volume_break": False,
+            "ma20_break_turning_down": False,
+            "failed_breakout_below_pivot": False,
+            "drawdown_from_63d_high_pct": None,
+            "drawdown_from_63d_high_atr": None,
+        }
+
+    ma50 = ma.get(50)
+    ma20 = ma.get(20)
+    below_ma50 = bool(ma50 is not None and np.isfinite(ma50[i]) and close[i] < ma50[i])
+    below_ma50_sessions = 0
+    if below_ma50 and ma50 is not None:
+        j = i
+        while j >= 0 and np.isfinite(ma50[j]) and close[j] < ma50[j]:
+            below_ma50_sessions += 1
+            j -= 1
+
+    ma50_heavy_volume_break = False
+    if below_ma50 and ma50 is not None and i >= 50:
+        for j in range(max(50, i - 4), i + 1):
+            if not np.isfinite(ma50[j]) or close[j] >= ma50[j]:
+                continue
+            prior_vol = float(np.mean(volume[j - 50 : j]))
+            clv = (close[j] - low[j]) / max(high[j] - low[j], 1e-8)
+            if prior_vol > 0 and volume[j] >= 1.25 * prior_vol and clv < 0.5:
+                ma50_heavy_volume_break = True
+                break
+
+    ma20_break_turning_down = bool(
+        ma20 is not None
+        and i >= 5
+        and np.isfinite(ma20[i])
+        and np.isfinite(ma20[i - 5])
+        and close[i] < ma20[i]
+        and ma20[i] < ma20[i - 5]
+    )
+
+    high_63 = float(np.max(high[max(0, i - 62) : i + 1]))
+    dd_pct = float(max(0.0, 1.0 - close[i] / high_63)) if high_63 > 0 else None
+    atr_slice = trp[max(0, i - 20) : i] if i > 0 else trp[: i + 1]
+    atr20 = float(np.nanmean(atr_slice)) if len(atr_slice) and np.isfinite(atr_slice).any() else 0.0
+    dd_atr = float((high_63 - close[i]) / (close[i] * atr20)) if high_63 > 0 and atr20 > 0 else None
+
+    failed_breakout = bool(recent_breakout and pivot is not None and pivot > 0 and close[i] < pivot)
+
+    signals: list[str] = []
+    if failed_breakout:
+        signals.append("failed_breakout_below_pivot")
+    if ma50_heavy_volume_break:
+        signals.append("ma50_heavy_volume_break")
+    if below_ma50_sessions >= 3:
+        signals.append("sustained_below_ma50")
+    if ma20_break_turning_down:
+        signals.append("ma20_break_turning_down")
+    if dd_atr is not None and dd_atr >= 3.5:
+        signals.append("deep_atr_drawdown")
+
+    if failed_breakout or ma50_heavy_volume_break or below_ma50_sessions >= 3:
+        severity = "high"
+    elif ma20_break_turning_down or below_ma50 or (dd_atr is not None and dd_atr >= 3.5):
+        severity = "elevated"
+    else:
+        severity = "low"
+
+    return {
+        "severity": severity,
+        "signals": signals,
+        "below_ma50": below_ma50,
+        "below_ma50_sessions": below_ma50_sessions,
+        "ma50_heavy_volume_break": ma50_heavy_volume_break,
+        "ma20_break_turning_down": ma20_break_turning_down,
+        "failed_breakout_below_pivot": failed_breakout,
+        "drawdown_from_63d_high_pct": None if dd_pct is None else round(dd_pct, 4),
+        "drawdown_from_63d_high_atr": None if dd_atr is None else round(dd_atr, 2),
     }

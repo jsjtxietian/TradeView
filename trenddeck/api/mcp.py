@@ -93,10 +93,11 @@ def _register_read_tools(server: FastMCP) -> None:
         setup_type: str = "base",
         include_chart: bool = False,
     ) -> Annotated[CallToolResult, dict[str, Any]]:
-        """Return entry-quality score, actionable levels, Chinese reasons and Markdown
-        scoring conditions. Schema 2 is compact by default and includes actionable,
-        close, pivot, distance_to_pivot, invalidation_level, risk_to_structure,
-        pattern, trend_phase, leadership and market_regime for base setups.
+        """Return entry-quality score, actionable levels, stateless exit-risk facts,
+        Chinese reasons and Markdown scoring conditions. Schema 2 is compact by default
+        and includes actionable, close, pivot, distance_to_pivot, invalidation_level,
+        risk_to_structure, pattern, trend_phase, leadership, rs_new_high_before_price,
+        market_regime and exit_risk for base setups.
         include_details adds full diagnostics under details. Cache only; as_of is an
         inclusive YYYY-MM-DD cutoff. The score evaluates entry conditions, not profit
         or an exit policy.
@@ -185,7 +186,7 @@ def _register_read_tools(server: FastMCP) -> None:
     ) -> dict[str, Any]:
         """Current watchlist's daily changes, SPY market regime & 25-day distribution
         day count, watchlist breadth (above MA50 / trend template / 6M highs & lows),
-        and latest saved alerts per stock.
+        locally cached sector/theme ETF leadership vs SPY, and latest saved alerts per stock.
         Defaults to the latest cached SPY session and includes unchanged stocks.
         symbols filters the current watchlist; omitted, null or [] means the full watchlist.
         Holdings outside the watchlist are excluded.

@@ -144,6 +144,8 @@ def score_reasons(report: dict[str, Any], model: SetupModel) -> list[str]:
     add(base_stage_reason or "")
     if report.get("penalties", {}).get("distribution", 0) > 0:
         add("近期出现多次放量弱收盘下跌，评分已扣除相应分数。")
+    if report.get("relative_context", {}).get("rs_new_high_before_price"):
+        add("相对 SPY 强弱线已先于股价创新高，显示相对大盘率先走强。")
     add(_shape_reason(report) or "")
     components = report.get("components", {})
     supportive = {

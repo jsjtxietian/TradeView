@@ -44,26 +44,31 @@ def _benchmark_regime(benchmark: pd.DataFrame) -> str:
 
 def _compact_base_fields(result: dict[str, Any]) -> dict[str, Any]:
     geometry = result.get("geometry") or {}
+    relative = result.get("relative_context") or {}
     return {
         "actionable": bool(result.get("actionable", False)),
         "pattern": result.get("pattern"),
         "trend_phase": result.get("trend_phase"),
         "leadership": bool(result.get("leadership", False)),
+        "rs_new_high_before_price": bool(relative.get("rs_new_high_before_price", False)),
         "close": result.get("close"),
         "pivot": geometry.get("pivot") if geometry.get("base_id") else None,
         "distance_to_pivot": result.get("distance_to_pivot") if geometry.get("base_id") else None,
         "invalidation_level": result.get("invalidation_level") if geometry.get("base_id") else None,
         "risk_to_structure": result.get("risk_to_structure") if geometry.get("base_id") else None,
         "market_regime": result.get("market_regime", "unknown"),
+        "exit_risk": result.get("exit_risk"),
     }
 
 
 def _compact_ranking_base_fields(row: dict[str, Any]) -> dict[str, Any]:
     geometry = row.get("geometry") or {}
+    relative = row.get("relative_context") or {}
     has_base = bool(geometry.get("base_id"))
     return {
         "actionable": bool(row.get("actionable", False)),
         "pattern": row.get("pattern"),
+        "rs_new_high_before_price": bool(relative.get("rs_new_high_before_price", False)),
         "close": row.get("close"),
         "pivot": geometry.get("pivot") if has_base else None,
         "invalidation_level": row.get("invalidation_level") if has_base else None,

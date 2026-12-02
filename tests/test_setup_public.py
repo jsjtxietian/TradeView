@@ -39,6 +39,7 @@ def test_rankings_share_conditions_and_do_not_leak_item_diagnostics(cached_data)
         "status",
         "actionable",
         "pattern",
+        "rs_new_high_before_price",
         "close",
         "pivot",
         "invalidation_level",
@@ -208,12 +209,14 @@ def test_base_api_preserves_compact_schema_and_hides_catalogue(cached_data):
         "pattern",
         "trend_phase",
         "leadership",
+        "rs_new_high_before_price",
         "close",
         "pivot",
         "distance_to_pivot",
         "invalidation_level",
         "risk_to_structure",
         "market_regime",
+        "exit_risk",
     }.issubset(compact.keys())
     assert "base_context" in details["details"]
     assert compact["conditions_markdown"] == rankings["conditions_markdown"]
@@ -303,3 +306,102 @@ def test_chart_helpers_compute_vol_ma50_and_causal_rs_line():
     )
     rs_replay = compute_chart_rs_line(stock.iloc[40:].reset_index(drop=True), future_bench, cutoff, "NVDA")
     assert rs_replay is not None and np.allclose(rs_replay, rs)
+
+
+def test_rs_new_high_before_price_and_exit_risk_facts():
+    import numpy as np
+    import pandas as pd
+
+    from trenddeck.setups.risk import exit_risk_context, relative_context
+
+    # Stock holds -4% below its 63d peak while SPY drops -12%: RS hits new high before price.
+    dates = pd.bdate_range("2024-01-02", periods=64)
+    stock_c = np.r_[np.linspace(100.0, 120.0, 40), np.linspace(120.0, 115.0, 24)]
+    bench_c = np.r_[np.linspace(100.0, 108.0, 40), np.linspace(108.0, 95.0, 24)]
+    aligned = pd.DataFrame({"Date": dates, "Close_x": stock_c, "Close_y": bench_c})
+    rel = relative_context(aligned, {"rs_drawdown_floor": 0.03, "rs_drawdown_multiplier": 2.5})
+    assert rel["rs_at_63_high"] is True
+    assert rel["rs_new_high_before_price"] is True
+
+    # Exit risk flags heavy-volume MA50 breakdown and failed breakout below pivot.
+    c = np.r_[np.linspace(100.0, 120.0, 60), [118.0, 115.0, 107.0]]
+    h = c * 1.01
+    lo = c * 0.99
+    # Weak close on latest bar + heavy volume
+    h[-1] = 112.0
+    lo[-1] = 106.5
+    c[-1] = 107.0
+    v = np.r_[np.full(62, 1_000_000.0), [2_000_000.0]]
+    trp = np.full(len(c), 0.02)
+    ma = {
+        20: pd.Series(c).rolling(20).mean().to_numpy(),
+        50: pd.Series(c).rolling(50).mean().to_numpy(),
+    }
+    risk = exit_risk_context(c, h, lo, v, trp, ma, len(c) - 1, pivot=119.0, recent_breakout=True)
+    assert risk["severity"] == "high"
+    assert risk["ma50_heavy_volume_break"] is True
+    assert risk["failed_breakout_below_pivot"] is True
+    assert "ma50_heavy_volume_break" in risk["signals"]
+    assert "failed_breakout_below_pivot" in risk["signals"]
+
+
+def test_slow_low_vol_drift_scores_lower_leadership_than_real_advance():
+    import numpy as np
+    import pandas as pd
+
+    from trenddeck.setups.engine import SetupSeries
+
+    def make_series(end_price: float) -> SetupSeries:
+        c = np.r_[np.linspace(100.0, end_price, 70)]
+        f = pd.DataFrame(
+            {
+                "Date": pd.bdate_range("2024-01-02", periods=len(c)),
+                "Open": c,
+                "High": c * 1.003,
+                "Low": c * 0.997,
+                "Close": c,
+                "Volume": np.full(len(c), 1_000_000.0),
+                "PriceMode": "adjusted",
+            }
+        )
+        return SetupSeries(f)
+
+    slow = make_series(106.0).prior_advance(69)
+    strong = make_series(125.0).prior_advance(69)
+    assert slow["prior_advance_quality"] < strong["prior_advance_quality"]
+    assert slow["prior_advance_quality"] < 0.75
+    assert strong["prior_advance_quality"] >= 0.9
+
+
+def test_vcp_recalls_terminal_contraction_from_right_side_pause():
+    import numpy as np
+    import pandas as pd
+
+    from trenddeck.setups.engine import SetupSeries
+
+    # Prior strong advance, deep 18% first contraction, recovery, then a tight 4.5%
+    # right-side pause on drying volume that might be too shallow for coarse swings alone.
+    c = np.r_[
+        np.linspace(50.0, 100.0, 220),
+        np.linspace(100.0, 82.0, 14),
+        np.linspace(82.0, 99.0, 16),
+        [99.0, 97.0, 95.5, 96.5, 97.5, 96.2, 97.8, 98.2, 98.5],
+    ]
+    vol = np.r_[np.full(250, 1_500_000.0), np.full(9, 450_000.0)]
+    f = pd.DataFrame(
+        {
+            "Date": pd.bdate_range("2023-01-02", periods=len(c)),
+            "Open": c,
+            "High": c * 1.004,
+            "Low": c * 0.996,
+            "Close": c,
+            "Volume": vol,
+            "PriceMode": "adjusted",
+        }
+    )
+    report = SetupSeries(f).score()
+    g = report["geometry"]
+    assert g["base_id"]
+    assert len(g["contractions"]) >= 2
+    assert g["vcp_evidence"]["qualified"] is True
+    assert report["pattern"] == "vcp"

@@ -223,11 +223,12 @@ class BaseSeries:
         width = metrics.get("width", observed_depth)
         dry = metrics.get("volume_ratio")
         atr_ratio = metrics.get("true_range_ratio")
-        tight = (0.5 * (1 - clip(width, 0.03, 0.12))
-                 + 0.5 * (1 - clip(atr_ratio, 0.5, 1.2))) if usable else 0.
+        tight = (0.35 * (1 - clip(width, 0.03, 0.12))
+                 + 0.65 * (1 - clip(atr_ratio, 0.5, 1.2))) if usable else 0.
         volume = (1 - clip(dry, 0.4, 1.2)) if usable and dry is not None else 0.
         known = [x for x in s.base_swings if x["confirmed_index"] < e and x["index"] >= a]
         legs = []
+        low_indices = []
         for hi, lo in zip(known, known[1:]):
             if hi["kind"] == "high" and lo["kind"] == "low":
                 legs.append(
@@ -240,16 +241,38 @@ class BaseSeries:
                         "depth": float(1 - s.low[lo["index"]] / s.h[hi["index"]]),
                     }
                 )
+                low_indices.append(lo["index"])
+        # When an already-confirmed right-side pause forms after an earlier deeper leg,
+        # include it as the terminal contraction if coarse swings did not already capture it.
+        if (
+            usable
+            and pause
+            and pause["role"] != "standalone_base"
+            and pause["known_index"] < e
+            and legs
+            and legs[-1]["low_date"] < pause["start_session"]
+            and legs[-1]["peak_date"] < pause["start_session"]
+            and width < legs[-1]["depth"]
+        ):
+            pause_end = pause["known_index"] + 1
+            pause_low_idx = ps + int(np.argmin(s.low[ps:pause_end]))
+            if ps < pause_low_idx < pause["known_index"]:
+                legs.append(
+                    {
+                        "peak_date": pause["start_session"],
+                        "low_date": s.date(pause_low_idx),
+                        "confirmed_at": pause["known_session"],
+                        "low_price": float(s.low[pause_low_idx]),
+                        "median_volume": float(np.median(s.v[ps:pause_end])),
+                        "depth": float(width),
+                    }
+                )
+                low_indices.append(pause_low_idx)
         depths = [x["depth"] for x in legs]
         contraction = float(np.mean(np.diff(depths) < 0)) if len(depths) >= 2 else 0.0
         terminal_intact = bool(len(depths) >= 2 and depths[-1] < depths[-2] and depths[-1] <= 0.10)
-        if legs:
-            last_low_date = legs[-1]["low_date"]
-            last_low_index = next(
-                x["index"]
-                for x in reversed(known)
-                if x["kind"] == "low" and s.date(x["index"]) == last_low_date
-            )
+        if low_indices:
+            last_low_index = low_indices[-1]
             terminal_intact = terminal_intact and bool(
                 s.low[last_low_index:e].min() >= s.low[last_low_index] * 0.99
             )
