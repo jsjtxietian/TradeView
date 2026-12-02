@@ -55,7 +55,37 @@ def chart_base(detail, setup_type):
     }
 
 
-def render_setup_chart(frame, report, detail, setup_type):
+def compute_chart_volume_ma50(full: pd.DataFrame, start: int) -> np.ndarray:
+    """Trailing 50-session average volume (in millions) aligned to the displayed slice."""
+    return full.Volume.rolling(50, min_periods=50).mean().iloc[start:].to_numpy(dtype=float) / 1e6
+
+
+def compute_chart_rs_line(
+    display: pd.DataFrame,
+    benchmark: pd.DataFrame | None,
+    cutoff: str,
+    symbol: str,
+) -> np.ndarray | None:
+    """Causal relative-strength line (Close / SPY Close, indexed to 100 at first valid bar)."""
+    if benchmark is None or benchmark.empty or symbol == "SPY" or display.empty:
+        return None
+    sliced = benchmark.loc[pd.to_datetime(benchmark.Date) <= pd.Timestamp(cutoff)]
+    if sliced.empty:
+        return None
+    bench = clean_history(sliced)[["Date", "Close"]].rename(columns={"Close": "BenchClose"})
+    merged = display[["Date", "Close"]].merge(bench, on="Date", how="left")
+    bench_close = merged["BenchClose"].to_numpy(dtype=float)
+    stock_close = merged["Close"].to_numpy(dtype=float)
+    valid = np.isfinite(bench_close) & (bench_close > 0) & np.isfinite(stock_close) & (stock_close > 0)
+    if int(valid.sum()) < 2:
+        return None
+    ratio = np.full(len(merged), np.nan, dtype=float)
+    ratio[valid] = stock_close[valid] / bench_close[valid]
+    first_valid = float(ratio[np.flatnonzero(valid)[0]])
+    return ratio / first_valid * 100.0
+
+
+def render_setup_chart(frame, report, detail, setup_type, benchmark=None):
     # Defense in depth: even a caller passing later bars cannot put them on a chart.
     frame = frame.loc[pd.to_datetime(frame.Date) <= pd.Timestamp(report["as_of_session"])]
     full = clean_history(frame)
@@ -80,6 +110,10 @@ def render_setup_chart(frame, report, detail, setup_type):
     start = max(start, len(full) - 504)
     f = full.iloc[start:].reset_index(drop=True)
     dates = f.Date.dt.strftime("%Y-%m-%d").tolist()
+    vol_ma50 = compute_chart_volume_ma50(full, start)
+    rs_line = compute_chart_rs_line(f, benchmark, report["as_of_session"], str(report.get("symbol", "")))
+    has_vol_ma50 = bool(np.isfinite(vol_ma50).any())
+    has_rs_line = rs_line is not None
     metadata = {
         "mimeType": "image/png",
         "width": 1600,
@@ -100,6 +134,8 @@ def render_setup_chart(frame, report, detail, setup_type):
         else "selected"
         if base
         else None,
+        "has_volume_ma50": has_vol_ma50,
+        "has_rs_line": has_rs_line,
         "labels_language": "en",
     }
     with _RENDER_LOCK:
@@ -109,20 +145,38 @@ def render_setup_chart(frame, report, detail, setup_type):
 
         fig = Figure(figsize=(13.3333333333, 8), dpi=120, facecolor="#f7f9fc")
         canvas = FigureCanvasAgg(fig)
-        grid = fig.add_gridspec(
-            2,
-            2,
-            width_ratios=[4.4, 1.6],
-            height_ratios=[4, 1],
-            left=0.065,
-            right=0.98,
-            bottom=0.13,
-            top=0.82,
-            hspace=0.06,
-            wspace=0.10,
-        )
-        ax = fig.add_subplot(grid[0, 0])
-        vol = fig.add_subplot(grid[1, 0], sharex=ax)
+        if has_rs_line:
+            grid = fig.add_gridspec(
+                3,
+                2,
+                width_ratios=[4.4, 1.6],
+                height_ratios=[4.0, 1.0, 1.0],
+                left=0.065,
+                right=0.98,
+                bottom=0.13,
+                top=0.82,
+                hspace=0.06,
+                wspace=0.10,
+            )
+            ax = fig.add_subplot(grid[0, 0])
+            rs_ax = fig.add_subplot(grid[1, 0], sharex=ax)
+            vol = fig.add_subplot(grid[2, 0], sharex=ax)
+        else:
+            grid = fig.add_gridspec(
+                2,
+                2,
+                width_ratios=[4.4, 1.6],
+                height_ratios=[4, 1],
+                left=0.065,
+                right=0.98,
+                bottom=0.13,
+                top=0.82,
+                hspace=0.06,
+                wspace=0.10,
+            )
+            ax = fig.add_subplot(grid[0, 0])
+            rs_ax = None
+            vol = fig.add_subplot(grid[1, 0], sharex=ax)
         aside = fig.add_subplot(grid[:, 1])
         aside.axis("off")
         fig.text(
@@ -320,7 +374,17 @@ def render_setup_chart(frame, report, detail, setup_type):
         lines += ["", "Recognition is not an entry order."]
         aside.text(0, 1, "\n".join(lines), va="top", fontsize=8.3, linespacing=1.35, color="#24384f")
         vol.bar(np.arange(len(f)), f.Volume / 1e6, color=colors, width=0.7)
-        for panel in [ax, vol]:
+        if has_vol_ma50:
+            vol.plot(np.arange(len(f)), vol_ma50, color="#d97706", lw=1.1, label="Vol MA50")
+            vol.legend(loc="upper left", fontsize=7)
+        if rs_ax is not None and rs_line is not None:
+            rs_ax.plot(np.arange(len(f)), rs_line, color="#1d6fb8", lw=1.2, label="RS vs SPY (idx=100)")
+            rs_peak = float(np.nanmax(rs_line))
+            rs_ax.axhline(rs_peak, color="#1d6fb8", ls=":", lw=0.7, alpha=0.6)
+            rs_ax.set_ylabel("RS / SPY", fontsize=8)
+            rs_ax.tick_params(axis="x", labelbottom=False)
+            rs_ax.legend(loc="upper left", fontsize=7)
+        for panel in [p for p in [ax, rs_ax, vol] if p is not None]:
             panel.set_facecolor("white")
             panel.grid(axis="y", alpha=0.15)
             panel.spines[["top", "right"]].set_visible(False)

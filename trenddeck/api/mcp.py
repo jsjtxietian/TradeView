@@ -93,15 +93,19 @@ def _register_read_tools(server: FastMCP) -> None:
         setup_type: str = "base",
         include_chart: bool = False,
     ) -> Annotated[CallToolResult, dict[str, Any]]:
-        """Return entry-quality score, Chinese reasons and Markdown scoring conditions.
-        Schema 2 is compact by default. include_details adds full diagnostics under
-        details. Cache only; as_of is an inclusive YYYY-MM-DD cutoff. The score
-        evaluates entry conditions, not profit or an exit policy.
+        """Return entry-quality score, actionable levels, Chinese reasons and Markdown
+        scoring conditions. Schema 2 is compact by default and includes actionable,
+        close, pivot, distance_to_pivot, invalidation_level, risk_to_structure,
+        pattern, trend_phase, leadership and market_regime for base setups.
+        include_details adds full diagnostics under details. Cache only; as_of is an
+        inclusive YYYY-MM-DD cutoff. The score evaluates entry conditions, not profit
+        or an exit policy.
         setup_type='pullback' observes the first repair base after a deep correction:
         returns stages/evidence with score=null, separately from the default base score.
-        include_chart adds a native PNG image with OHLCV, moving averages and the
-        same report's base/confirmation/breakout markers. Default false; no chart
-        files or URLs. chart metadata stays in structuredContent; image bytes do not.
+        include_chart adds a native PNG image with OHLCV, moving averages, 50-day
+        volume MA, relative strength vs SPY (when available) and the same report's
+        base/confirmation/breakout markers. Default false; no chart files or URLs.
+        chart metadata stays in structuredContent; image bytes do not.
         """
         report = await anyio.to_thread.run_sync(
             partial(
@@ -137,9 +141,11 @@ def _register_read_tools(server: FastMCP) -> None:
         """Rank current watchlist or universe='cache' on a common cached SPY session.
         Explicit symbols override universe membership. Missing/stale/short histories are
         reported in coverage. Historical membership is current, not point-in-time.
-        Schema 2 returns symbol/rank/score/Chinese reasons plus shared Markdown
-        scoring conditions. include_details adds full per-item diagnostics under details.
-        actionable_only selects ready/confirmed breakouts.
+        Schema 2 returns top-level market_regime, symbol/rank/score/status/actionable/
+        pattern/close/pivot/invalidation_level/risk_to_structure/Chinese reasons plus
+        shared Markdown scoring conditions. include_details adds full per-item
+        diagnostics under details. actionable_only selects ready/confirmed breakouts
+        with qualified prior-advance leadership and structural risk.
         No network, model inference, refresh or writes. Follow next_offset for more rows.
         setup_type='pullback' orders by observation stage then symbol, not a quality
         score. score is null; inspect actionable, pullback and reasons.
@@ -177,7 +183,9 @@ def _register_read_tools(server: FastMCP) -> None:
         limit: Annotated[int, Field(ge=1, le=100)] = 30,
         offset: Annotated[int, Field(ge=0, le=10000)] = 0,
     ) -> dict[str, Any]:
-        """Current watchlist's daily changes and latest saved alerts per stock.
+        """Current watchlist's daily changes, SPY market regime & 25-day distribution
+        day count, watchlist breadth (above MA50 / trend template / 6M highs & lows),
+        and latest saved alerts per stock.
         Defaults to the latest cached SPY session and includes unchanged stocks.
         symbols filters the current watchlist; omitted, null or [] means the full watchlist.
         Holdings outside the watchlist are excluded.

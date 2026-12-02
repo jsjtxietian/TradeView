@@ -32,7 +32,22 @@ def test_rankings_share_conditions_and_do_not_leak_item_diagnostics(cached_data)
     assert compact["conditions_markdown"] == report["conditions_markdown"]
     assert compact["coverage"]["scored"] == 1
     assert len(compact["coverage"]["excluded"]) == 2
-    assert set(compact["items"][0]) == {"symbol", "rank", "score", "status", "reasons"}
+    assert set(compact["items"][0]) == {
+        "symbol",
+        "rank",
+        "score",
+        "status",
+        "actionable",
+        "pattern",
+        "close",
+        "pivot",
+        "invalidation_level",
+        "risk_to_structure",
+        "reasons",
+    }
+    assert "market_regime" in compact
+    assert report["actionable"] == compact["items"][0]["actionable"]
+    assert report["close"] == compact["items"][0]["close"]
     assert compact["items"][0]["reasons"] == report["reasons"]
     assert full["items"][0]["details"]["geometry"]
     assert full["details"]["universe"] == ["NVDA", "OLDER", "MISSING"]
@@ -188,6 +203,103 @@ def test_base_api_preserves_compact_schema_and_hides_catalogue(cached_data):
     rankings = setup_queries.get_setup_rankings(symbols=["NVDA"], model_version="base-v4")
     assert compact["schema_version"] == rankings["schema_version"] == 2
     assert not {"base_context", "base_id", "geometry"} & compact.keys()
+    assert {
+        "actionable",
+        "pattern",
+        "trend_phase",
+        "leadership",
+        "close",
+        "pivot",
+        "distance_to_pivot",
+        "invalidation_level",
+        "risk_to_structure",
+        "market_regime",
+    }.issubset(compact.keys())
     assert "base_context" in details["details"]
     assert compact["conditions_markdown"] == rankings["conditions_markdown"]
     assert {k: v for k, v in details.items() if k != "details"} == compact
+
+
+def test_actionable_requires_prior_advance_leadership():
+    import numpy as np
+    import pandas as pd
+
+    from trenddeck.setups.engine import score_setup
+
+    # Flat gentle drift (no meaningful prior advance relative to own volatility)
+    # followed by a tight shelf must NOT be marked actionable.
+    base_prices = np.r_[
+        np.linspace(98.0, 100.0, 250),
+        [100.0, 99.6, 99.2, 99.6, 99.8, 99.5, 99.7, 99.9, 99.7, 99.8, 99.9],
+    ]
+    frame = pd.DataFrame(
+        {
+            "Date": pd.bdate_range("2024-01-02", periods=len(base_prices)),
+            "Open": base_prices,
+            "High": base_prices * 1.004,
+            "Low": base_prices * 0.996,
+            "Close": base_prices,
+            "Volume": np.r_[np.full(len(base_prices) - 11, 1_000_000.0), np.full(11, 300_000.0)],
+            "PriceMode": "adjusted",
+        }
+    )
+    bench = frame.copy()
+    result = score_setup(frame, bench)
+    assert result["leadership"] is False
+    assert result["actionable"] is False
+
+
+def test_chart_helpers_compute_vol_ma50_and_causal_rs_line():
+    import numpy as np
+    import pandas as pd
+
+    from trenddeck.setups.chart import compute_chart_rs_line, compute_chart_volume_ma50
+
+    dates = pd.bdate_range("2024-01-02", periods=60)
+    stock = pd.DataFrame(
+        {
+            "Date": dates,
+            "Open": np.linspace(100.0, 120.0, 60),
+            "High": np.linspace(101.0, 121.0, 60),
+            "Low": np.linspace(99.0, 119.0, 60),
+            "Close": np.linspace(100.0, 120.0, 60),
+            "Volume": np.full(60, 2_000_000.0),
+        }
+    )
+    bench = stock.copy()
+    bench["Close"] = np.full(60, 100.0)
+    bench["Open"] = np.full(60, 100.0)
+    bench["High"] = np.full(60, 101.0)
+    bench["Low"] = np.full(60, 99.0)
+
+    vol_ma50 = compute_chart_volume_ma50(stock, start=40)
+    assert len(vol_ma50) == 20
+    assert np.isnan(vol_ma50[:9]).all()
+    assert np.allclose(vol_ma50[9:], 2.0)
+
+    cutoff = dates[-1].strftime("%Y-%m-%d")
+    rs = compute_chart_rs_line(stock.iloc[40:].reset_index(drop=True), bench, cutoff, "NVDA")
+    assert rs is not None and len(rs) == 20
+    assert rs[0] == pytest.approx(100.0)
+    assert rs[-1] > rs[0]
+    assert compute_chart_rs_line(stock.iloc[40:].reset_index(drop=True), bench, cutoff, "SPY") is None
+
+    # Adding future benchmark rows beyond cutoff must not change the RS line.
+    future_bench = pd.concat(
+        [
+            bench,
+            pd.DataFrame(
+                {
+                    "Date": [dates[-1] + pd.Timedelta(days=3)],
+                    "Open": [500.0],
+                    "High": [505.0],
+                    "Low": [495.0],
+                    "Close": [500.0],
+                    "Volume": [1_000_000.0],
+                }
+            ),
+        ],
+        ignore_index=True,
+    )
+    rs_replay = compute_chart_rs_line(stock.iloc[40:].reset_index(drop=True), future_bench, cutoff, "NVDA")
+    assert rs_replay is not None and np.allclose(rs_replay, rs)

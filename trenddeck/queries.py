@@ -239,6 +239,26 @@ def latest_alerts_by_symbol() -> dict[str, list[dict[str, Any]]]:
     return result
 
 
+def count_distribution_days(frame: pd.DataFrame, window: int = 25) -> int | None:
+    """Count O'Neil-style distribution days (-0.2% or worse on higher volume) in the last window sessions."""
+    if len(frame) < 2:
+        return None
+    tail = frame[["Close", "Volume"]].tail(window + 1).copy()
+    prev_close = tail["Close"].shift(1)
+    prev_volume = tail["Volume"].shift(1)
+    valid = prev_close.notna() & (prev_close > 0) & prev_volume.notna()
+    daily_return = (tail["Close"] / prev_close - 1).where(valid)
+    hits = (daily_return <= -0.002) & (tail["Volume"] > prev_volume)
+    return int(hits.iloc[1:].sum())
+
+
+def benchmark_market_regime(frame: pd.DataFrame) -> str:
+    if len(frame) < 200:
+        return "unknown"
+    close = frame["Close"]
+    return "uptrend" if close.iloc[-1] > close.tail(50).mean() > close.tail(200).mean() else "mixed_or_weak"
+
+
 def get_daily_changes(
     session_date: str | None = None,
     symbols: list[str] | None = None,
@@ -276,6 +296,11 @@ def get_daily_changes(
     latest_alerts = latest_alerts_by_symbol()
     items, errors, behind_reference, session_gaps = [], [], [], []
     available = 0
+    ma50_known_count = 0
+    above_ma50_count = 0
+    template_pass_count = 0
+    six_month_high_count = 0
+    six_month_low_count = 0
     for symbol in universe:
         try:
             frame = benchmark if symbol == DEFAULT_BENCHMARK else read_history(symbol, session_date)
@@ -308,6 +333,16 @@ def get_daily_changes(
                 )
             events = session_changes(current, previous)
             available += 1
+            if current["latestClose"] is not None and current["latestMA50"] is not None:
+                ma50_known_count += 1
+                if current["latestClose"] > current["latestMA50"]:
+                    above_ma50_count += 1
+            if current["trendTotal"] > 0 and current["trendPassCount"] == current["trendTotal"]:
+                template_pass_count += 1
+            if current["isSixMonthHigh"]:
+                six_month_high_count += 1
+            if current["isSixMonthLow"]:
+                six_month_low_count += 1
             if events or include_unchanged:
                 current.pop("checks")
                 items.append(
@@ -342,6 +377,17 @@ def get_daily_changes(
     ).hexdigest()[:20]
     market_summary = compact_summary(DEFAULT_BENCHMARK, benchmark, benchmark)
     market_summary.pop("checks")
+    market_summary["regime"] = benchmark_market_regime(benchmark)
+    market_summary["distributionDays25"] = count_distribution_days(benchmark, 25)
+    breadth = {
+        "available": available,
+        "aboveMA50Count": above_ma50_count,
+        "aboveMA50Pct": round(above_ma50_count / ma50_known_count, 4) if ma50_known_count else None,
+        "trendTemplateCount": template_pass_count,
+        "trendTemplatePct": round(template_pass_count / available, 4) if available else None,
+        "sixMonthHighCount": six_month_high_count,
+        "sixMonthLowCount": six_month_low_count,
+    }
     return {
         **metadata(),
         "as_of_session": session_date,
@@ -349,6 +395,7 @@ def get_daily_changes(
         "latest_reference_session": latest_reference,
         "snapshot_id": fingerprint,
         "market": market_summary,
+        "breadth": breadth,
         "coverage": {
             "requested": len(universe),
             "available": available,

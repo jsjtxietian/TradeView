@@ -98,11 +98,15 @@ def evaluate_ma200_uptrend(context: AnalysisContext) -> tuple[bool | None, str]:
     if len(context.stock) < 222:
         return None, "200 日均线历史不足，至少需要约 222 个交易日"
     latest = context.latest
+    ma200_week_ago = context.stock["MA200"].iloc[-6]
     ma200_month_ago = context.stock["MA200"].iloc[-22]
-    if not require_values(latest["MA200"], ma200_month_ago):
+    if not require_values(latest["MA200"], ma200_week_ago, ma200_month_ago):
         return None, "MA200 数据不足"
-    passed = bool(latest["MA200"] > ma200_month_ago)
-    return passed, f"当前 MA200 {fmt_price(latest['MA200'])} / 约 1 个月前 {fmt_price(ma200_month_ago)}"
+    passed = bool(latest["MA200"] > ma200_week_ago and ma200_week_ago > ma200_month_ago)
+    return (
+        passed,
+        f"当前 MA200 {fmt_price(latest['MA200'])} / 1 周前 {fmt_price(ma200_week_ago)} / 约 1 个月前 {fmt_price(ma200_month_ago)}",
+    )
 
 
 def evaluate_ma50_above_long_mas(context: AnalysisContext) -> tuple[bool | None, str]:
@@ -236,7 +240,8 @@ def calculate_max_drawdown(frame: pd.DataFrame) -> dict[str, Any] | None:
     if drawdowns.isna().all():
         return None
     trough_idx = int(drawdowns.idxmax())
-    peak_idx = int(clean["Close"].iloc[: trough_idx + 1].idxmax())
+    prefix = clean["Close"].iloc[: trough_idx + 1]
+    peak_idx = int(prefix[prefix == prefix.max()].index[-1])
     return {
         "drawdown": float(drawdowns.iloc[trough_idx]),
         "peak_date": clean["Date"].iloc[peak_idx],
@@ -270,19 +275,29 @@ def evaluate_relative_max_drawdown(
     window_label = BUY_LOOKBACK_WINDOWS[lookback_days]
     if len(stock) < min(lookback_days, 15) or len(benchmark) < min(lookback_days, 15):
         return None, f"{window_label}个股或 {DEFAULT_BENCHMARK} 数据不足"
-    stock_result = calculate_max_drawdown(stock)
     benchmark_result = calculate_max_drawdown(benchmark)
-    if not stock_result or not benchmark_result:
+    if not benchmark_result:
         return None, f"{window_label}最大回撤数据不足"
-    stock_drawdown = stock_result["drawdown"]
     benchmark_drawdown = benchmark_result["drawdown"]
+    if benchmark_drawdown < 0.03:
+        return None, (
+            f"{window_label} {DEFAULT_BENCHMARK} 最大回撤仅 {fmt_pct(benchmark_drawdown)}，"
+            "回调幅度偏小，暂不作 2.5 倍回撤比较"
+        )
+    peak_date = benchmark_result["peak_date"]
+    trough_date = benchmark_result["trough_date"]
+    stock_episode = stock[(stock["Date"] >= peak_date) & (stock["Date"] <= trough_date)].copy()
+    stock_result = calculate_max_drawdown(stock_episode)
+    if not stock_result:
+        return None, f"{window_label}大盘回调区间个股样本不足"
+    stock_drawdown = stock_result["drawdown"]
     limit = benchmark_drawdown * 2.5
     passed = bool(stock_drawdown <= limit)
     detail = (
         f"{DEFAULT_BENCHMARK} {fmt_pct(benchmark_drawdown)} · "
-        f"个股 {fmt_pct(stock_drawdown)} · 阈值 {fmt_pct(limit)}"
-        f"\n{DEFAULT_BENCHMARK} {fmt_short_date(benchmark_result['peak_date'])}至"
-        f"{fmt_short_date(benchmark_result['trough_date'])} · "
+        f"个股同期 {fmt_pct(stock_drawdown)} · 阈值 {fmt_pct(limit)}"
+        f"\n{DEFAULT_BENCHMARK} {fmt_short_date(peak_date)}至"
+        f"{fmt_short_date(trough_date)} · "
         f"个股 {fmt_short_date(stock_result['peak_date'])}至"
         f"{fmt_short_date(stock_result['trough_date'])}"
     )
@@ -367,17 +382,17 @@ def evaluate_current_volume_below_ma50(context: AnalysisContext) -> tuple[bool |
 
 
 def evaluate_latest_range_below_ma50(context: AnalysisContext) -> tuple[bool | None, str]:
-    if len(context.stock) < 50:
-        return None, "前一日波动率至少需要 50 个交易日数据"
+    if len(context.stock) < 51:
+        return None, "最新交易日振幅对比至少需要 51 个交易日数据"
     frame = context.stock.copy()
     frame["RangePct"] = (frame["High"] - frame["Low"]) / frame["Close"]
     latest_range = frame["RangePct"].iloc[-1]
-    range_ma50 = frame["RangePct"].rolling(50).mean().iloc[-1]
+    range_ma50 = frame["RangePct"].shift(1).rolling(50).mean().iloc[-1]
     if not require_values(latest_range, range_ma50) or range_ma50 == 0:
-        return None, "前一日波动率数据不足"
+        return None, "最新交易日振幅数据不足"
     return (
         bool(latest_range < range_ma50),
-        f"前一日振幅 {fmt_pct(latest_range)} / 50 日均振幅 {fmt_pct(range_ma50)}",
+        f"最新交易日振幅 {fmt_pct(latest_range)} / 前 50 日均振幅 {fmt_pct(range_ma50)}",
     )
 
 
@@ -386,9 +401,10 @@ def evaluate_price_not_extended_from_ma20(context: AnalysisContext) -> tuple[boo
     if not require_values(latest["Close"], latest["MA20"]) or latest["MA20"] == 0:
         return None, "MA20 数据不足"
     extension = float(latest["Close"] / latest["MA20"] - 1)
+    passed = bool(-0.02 <= extension <= 0.10)
     return (
-        bool(extension <= 0.10),
-        f"现价 {fmt_price(latest['Close'])} / MA20 {fmt_price(latest['MA20'])} · 延伸 {fmt_signed_pct(extension)} / 上限 +10%",
+        passed,
+        f"现价 {fmt_price(latest['Close'])} / MA20 {fmt_price(latest['MA20'])} · 偏离 {fmt_signed_pct(extension)} / 合理区间 -2% 至 +10%",
     )
 
 
@@ -408,20 +424,19 @@ def evaluate_recent_volatility_contraction(context: AnalysisContext) -> tuple[bo
     )
     if not require_values(prior_average, recent_average, total_range) or prior_average == 0:
         return None, "近期波动区间样本不足"
-    passed = bool(total_range < 0.10)
+    passed = bool(total_range < 0.10 and recent_average < prior_average)
     return (
         passed,
         f"最高收盘至最低收盘 {fmt_pct(total_range)} · 上限 10%"
         f"\n近 10 日日均单日振幅 {fmt_pct(recent_average)}"
-        f"（再前 5 日 {fmt_pct(prior_average)}）",
+        f"（再前 5 日 {fmt_pct(prior_average)}，需收窄）",
     )
 
 
-def evaluate_eight_week_explosive_gain(context: AnalysisContext) -> tuple[bool | None, str]:
-    window = context.stock.tail(40).copy().reset_index(drop=True)
-    if len(window) < 20:
-        return None, "8 周爆发涨幅历史不足"
+def _best_chronological_gain(window: pd.DataFrame) -> dict[str, Any] | None:
     best_gain = -np.inf
+    best_low = np.nan
+    best_high = np.nan
     best_low_date = None
     best_high_date = None
     running_low = np.inf
@@ -429,21 +444,39 @@ def evaluate_eight_week_explosive_gain(context: AnalysisContext) -> tuple[bool |
     for _, row in window.iterrows():
         low = row["Low"]
         high = row["High"]
-        if require_values(low) and low < running_low:
+        if require_values(low) and low > 0 and low < running_low:
             running_low = float(low)
             running_low_date = row["Date"]
         if require_values(high) and running_low_date is not None and running_low > 0:
             gain = float(high / running_low - 1)
             if gain > best_gain:
                 best_gain = gain
+                best_low = running_low
+                best_high = float(high)
                 best_low_date = running_low_date
                 best_high_date = row["Date"]
-    if not require_values(best_gain) or best_low_date is None or best_high_date is None:
+    if not require_values(best_gain, best_low, best_high) or best_low_date is None or best_high_date is None:
+        return None
+    return {
+        "gain": best_gain,
+        "low": best_low,
+        "high": best_high,
+        "low_date": best_low_date,
+        "high_date": best_high_date,
+    }
+
+
+def evaluate_eight_week_explosive_gain(context: AnalysisContext) -> tuple[bool | None, str]:
+    window = context.stock.tail(40).copy().reset_index(drop=True)
+    if len(window) < 20:
+        return None, "8 周爆发涨幅历史不足"
+    best = _best_chronological_gain(window)
+    if best is None:
         return None, "8 周先低后高涨幅数据不足"
     return (
-        bool(best_gain >= 1.0),
-        f"近 8 周最大先低后高涨幅 {fmt_pct(best_gain)}"
-        f"（{best_low_date.strftime('%Y-%m-%d')} -> {best_high_date.strftime('%Y-%m-%d')}）"
+        bool(best["gain"] >= 1.0),
+        f"近 8 周最大先低后高涨幅 {fmt_pct(best['gain'])}"
+        f"（{best['low_date'].strftime('%Y-%m-%d')} -> {best['high_date'].strftime('%Y-%m-%d')}）"
         " / 门槛 100%",
     )
 
@@ -459,33 +492,49 @@ def find_power_play_setup(context: AnalysisContext) -> dict[str, Any] | None:
         base = frame.iloc[run_end:]
         if len(run) < 30 or len(base) < 15:
             continue
-        run_low = run["Low"].min()
-        run_high = run["High"].max()
+        run_move = _best_chronological_gain(run)
         base_low_close = base["Close"].min()
         base_high_close = base["Close"].max()
         if (
-            not require_values(run_low, run_high, base_low_close, base_high_close)
-            or run_low == 0
+            run_move is None
+            or not require_values(base_low_close, base_high_close)
             or base_high_close == 0
         ):
             continue
+        peak_reference = max(float(run_move["high"]), float(base_high_close))
+        drawdown_from_peak = float(1 - base_low_close / peak_reference)
+        base_drawdown = float(1 - base_low_close / base_high_close)
         candidate = {
             "base_len": base_len,
-            "run_gain": float(run_high / run_low - 1),
-            "base_drawdown": float(1 - base_low_close / base_high_close),
+            "run_gain": float(run_move["gain"]),
+            "base_drawdown": base_drawdown,
+            "drawdown_from_peak": drawdown_from_peak,
         }
         candidate["passed"] = bool(
             candidate["run_gain"] >= 1.0
             and candidate["base_drawdown"] <= 0.20
+            and candidate["drawdown_from_peak"] <= 0.25
         )
         if best_candidate is None:
             best_candidate = candidate
         elif candidate["passed"] and not best_candidate["passed"]:
             best_candidate = candidate
         elif candidate["passed"] == best_candidate["passed"]:
-            current_distance = abs(candidate["run_gain"] - 1.0) + candidate["base_drawdown"]
-            best_distance = abs(best_candidate["run_gain"] - 1.0) + best_candidate["base_drawdown"]
-            if current_distance < best_distance:
+            if candidate["passed"]:
+                current_key = (-candidate["base_drawdown"], candidate["run_gain"])
+                best_key = (-best_candidate["base_drawdown"], best_candidate["run_gain"])
+            else:
+                current_key = (
+                    min(candidate["run_gain"], 1.0) - candidate["drawdown_from_peak"] - candidate["base_drawdown"],
+                    candidate["run_gain"],
+                )
+                best_key = (
+                    min(best_candidate["run_gain"], 1.0)
+                    - best_candidate["drawdown_from_peak"]
+                    - best_candidate["base_drawdown"],
+                    best_candidate["run_gain"],
+                )
+            if current_key > best_key:
                 best_candidate = candidate
     return best_candidate
 
@@ -518,10 +567,14 @@ def build_buy_indicator_groups(
         }
         base_item = {
             "name": "3-6 周收盘区间不超过 20%",
-            "passed": bool(power_play["base_drawdown"] <= 0.20),
+            "passed": bool(
+                power_play["base_drawdown"] <= 0.20
+                and power_play["drawdown_from_peak"] <= 0.25
+            ),
             "detail": (
                 f"整理 {power_play['base_len']} 日 · "
                 f"最高收盘至最低收盘 {fmt_pct(power_play['base_drawdown'])} · 上限 20%"
+                f"（距前段高点回撤 {fmt_pct(power_play['drawdown_from_peak'])}，上限 25%）"
             ),
         }
 
@@ -613,17 +666,18 @@ def find_recent_breakout(stock: pd.DataFrame, lookback_days: int = 10, base_days
 
 
 def evaluate_mvp_burst(context: AnalysisContext) -> tuple[bool | None, str]:
-    if len(context.stock) < 45:
-        return None, "MVP 至少需要约 45 个交易日数据"
+    if len(context.stock) < 46:
+        return None, "MVP 至少需要约 46 个交易日数据"
 
+    recent_with_base = context.stock.tail(16).copy()
     recent = context.stock.tail(15).copy()
     prior = context.stock.iloc[-45:-15].copy()
-    if recent.empty or prior.empty:
+    if len(recent_with_base) < 16 or recent.empty or prior.empty:
         return None, "MVP 样本不足"
 
-    up_days = int((recent["Close"].diff() > 0).sum())
-    start_close = recent["Close"].iloc[0]
-    end_close = recent["Close"].iloc[-1]
+    up_days = int((recent_with_base["Close"].diff().iloc[1:] > 0).sum())
+    start_close = recent_with_base["Close"].iloc[0]
+    end_close = recent_with_base["Close"].iloc[-1]
     prior_avg_volume = prior["Volume"].mean()
     recent_avg_volume = recent["Volume"].mean()
     if not require_values(start_close, end_close, prior_avg_volume, recent_avg_volume) or prior_avg_volume == 0:
@@ -863,10 +917,17 @@ def approximate_stage_two_advance(stock: pd.DataFrame) -> dict[str, Any] | None:
             continue
         advance = float(subsequent_high / start_close - 1)
         if advance >= 0.30:
-            candidates.append({"index": index, "advance": advance, "fallback": False})
+            candidates.append(
+                {
+                    "index": index,
+                    "start_close": float(start_close),
+                    "advance": advance,
+                    "fallback": False,
+                }
+            )
 
     if candidates:
-        selected = max(candidates, key=lambda candidate: candidate["index"])
+        selected = min(candidates, key=lambda candidate: (candidate["start_close"], candidate["index"]))
     else:
         fallback_frame = frame.tail(min(126, len(frame)))
         selected = {
@@ -917,9 +978,24 @@ def find_long_move_exhaustion_signs(
 
     move["PrevClose"] = move["Close"].shift(1)
     move["PrevHigh"] = move["High"].shift(1)
+    move["PrevMA20"] = move["MA20"].shift(1) if "MA20" in move.columns else np.nan
+    move["PrevMA50"] = move["MA50"].shift(1) if "MA50" in move.columns else np.nan
     move["DayReturn"] = move["Close"] / move["PrevClose"] - 1
     move["DailySpread"] = (move["High"] - move["Low"]) / move["PrevClose"]
     move["GapUp"] = move["Open"] / move["PrevHigh"] - 1
+    stage_start_close = move["Close"].iloc[0]
+    move["PriorStageGain"] = (
+        move["PrevClose"] / stage_start_close - 1
+        if require_values(stage_start_close) and stage_start_close > 0
+        else np.nan
+    )
+    move["ExtendedBeforeGap"] = (
+        (move["PriorStageGain"] >= 0.30)
+        & (
+            (move["PrevMA50"].notna() & (move["PrevMA50"] > 0) & (move["PrevClose"] >= move["PrevMA50"] * 1.15))
+            | (move["PrevMA20"].notna() & (move["PrevMA20"] > 0) & (move["PrevClose"] >= move["PrevMA20"] * 1.08))
+        )
+    )
     recent_start = max(0, len(move) - signal_days)
 
     largest_up_index = int(move["DayReturn"].idxmax()) if move["DayReturn"].notna().any() else -1
@@ -942,14 +1018,21 @@ def find_long_move_exhaustion_signs(
         )
 
     recent = move.tail(signal_days)
-    exhaustion_gaps = recent[recent["GapUp"] >= 0.02]
+    raw_gaps = recent[recent["GapUp"] >= 0.02]
+    exhaustion_gaps = raw_gaps[raw_gaps["ExtendedBeforeGap"]]
     gap_danger = not exhaustion_gaps.empty
     if gap_danger:
         gap_row = exhaustion_gaps.sort_values("GapUp", ascending=False).iloc[0]
         gap_detail = (
-            f"{SELL_LOOKBACK_WINDOWS[signal_days]}最大向上缺口 {fmt_short_date(gap_row['Date'])}"
+            f"{SELL_LOOKBACK_WINDOWS[signal_days]}长升段延伸末端向上缺口 {fmt_short_date(gap_row['Date'])}"
             f" · {fmt_pct(gap_row['GapUp'])}"
-            f"\n开盘价相对前一日最高价 · 警戒线 2%"
+            f"\n开盘价相对前一日最高价 · 警戒线 2%（缺口前已涨 {fmt_pct(gap_row['PriorStageGain'])}）"
+        )
+    elif not raw_gaps.empty:
+        gap_row = raw_gaps.sort_values("GapUp", ascending=False).iloc[0]
+        gap_detail = (
+            f"{SELL_LOOKBACK_WINDOWS[signal_days]}最大向上缺口 {fmt_short_date(gap_row['Date'])}"
+            f" · {fmt_pct(gap_row['GapUp'])}，但未处于显著延伸末端，不判为衰竭缺口"
         )
     else:
         max_gap = recent["GapUp"].replace([np.inf, -np.inf], np.nan).max()

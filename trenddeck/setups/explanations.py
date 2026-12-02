@@ -220,7 +220,8 @@ def conditions_markdown(model: SetupModel) -> str:
             "",
             "- 长期趋势：价格高于 MA150/MA200、MA150 高于 MA200，且 MA200 较二十一日前上升。",
             f"- 临近突破：价格距阻力不超过下方 {p['ready_distance']:.0%}；"
-            f"末端平台宽度不超过 {p['max_pause_width']:.0%}，并满足形态和缩量门槛。",
+            f"末端平台宽度不超过 {p['max_pause_width']:.0%}，并满足形态和缩量门槛。"
+            "标记为 actionable 还须具备合格前段推进（leadership）与结构止损风险约束。",
             f"- 放量确认：当日收盘越过事先形成的阻力，成交量至少为此前五十日均量的 "
             f"{p['breakout_volume_ratio']:g} 倍，收盘位于当日区间上方 "
             f"{1 - p['breakout_close_location']:.0%} 内。",

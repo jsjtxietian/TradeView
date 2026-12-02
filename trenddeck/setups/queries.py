@@ -35,6 +35,42 @@ def universe_symbols(symbols: list[str] | None, universe: str = "watchlist") -> 
     return [s for s in storage.load_configured_watchlist_symbols() if s != "SPY"]
 
 
+def _benchmark_regime(benchmark: pd.DataFrame) -> str:
+    if len(benchmark) < 200:
+        return "unknown"
+    close = benchmark["Close"]
+    return "uptrend" if close.iloc[-1] > close.tail(50).mean() > close.tail(200).mean() else "mixed_or_weak"
+
+
+def _compact_base_fields(result: dict[str, Any]) -> dict[str, Any]:
+    geometry = result.get("geometry") or {}
+    return {
+        "actionable": bool(result.get("actionable", False)),
+        "pattern": result.get("pattern"),
+        "trend_phase": result.get("trend_phase"),
+        "leadership": bool(result.get("leadership", False)),
+        "close": result.get("close"),
+        "pivot": geometry.get("pivot") if geometry.get("base_id") else None,
+        "distance_to_pivot": result.get("distance_to_pivot") if geometry.get("base_id") else None,
+        "invalidation_level": result.get("invalidation_level") if geometry.get("base_id") else None,
+        "risk_to_structure": result.get("risk_to_structure") if geometry.get("base_id") else None,
+        "market_regime": result.get("market_regime", "unknown"),
+    }
+
+
+def _compact_ranking_base_fields(row: dict[str, Any]) -> dict[str, Any]:
+    geometry = row.get("geometry") or {}
+    has_base = bool(geometry.get("base_id"))
+    return {
+        "actionable": bool(row.get("actionable", False)),
+        "pattern": row.get("pattern"),
+        "close": row.get("close"),
+        "pivot": geometry.get("pivot") if has_base else None,
+        "invalidation_level": row.get("invalidation_level") if has_base else None,
+        "risk_to_structure": row.get("risk_to_structure") if has_base else None,
+    }
+
+
 def get_setup_report(
     symbol: str,
     as_of: str | None = None,
@@ -76,7 +112,7 @@ def get_setup_report(
         response["pullback"] = compact_context(result)
         if include_details:
             response["details"] = result
-        return _with_chart(response, stock, result, setup_type, include_chart)
+        return _with_chart(response, stock, result, setup_type, include_chart, benchmark=benchmark)
     result = score_setup(stock, benchmark, cutoff, model)
     response = {
         "schema_version": 2,
@@ -85,6 +121,7 @@ def get_setup_report(
         "as_of_session": result["as_of_session"],
         "score": result["score"],
         "status": result["status"],
+        **_compact_base_fields(result),
         "reasons": score_reasons(result, model),
         "conditions_markdown": conditions_markdown(model),
         "model_version": model.version,
@@ -100,14 +137,14 @@ def get_setup_report(
             **result,
             "model": {"parameters": dict(model.parameters), "weights": dict(model.weights)},
         }
-    return _with_chart(response, stock, result, setup_type, include_chart)
+    return _with_chart(response, stock, result, setup_type, include_chart, benchmark=benchmark)
 
 
-def _with_chart(response, stock, result, setup_type, include_chart):
+def _with_chart(response, stock, result, setup_type, include_chart, benchmark=None):
     if include_chart:
         from trenddeck.setups.chart import render_setup_chart
 
-        response["chart"] = render_setup_chart(stock, response, result, setup_type)
+        response["chart"] = render_setup_chart(stock, response, result, setup_type, benchmark=benchmark)
     return response
 
 
@@ -187,6 +224,8 @@ def get_setup_rankings(
 
             item["actionable"] = row["actionable"]
             item["pullback"] = compact_context(row)
+        else:
+            item.update(_compact_ranking_base_fields(row))
         if include_details:
             item["details"] = row
         items.append(item)
@@ -198,6 +237,7 @@ def get_setup_rankings(
         "read_only": True,
         "requested_as_of": as_of,
         "as_of_session": session,
+        "market_regime": _benchmark_regime(benchmark),
         "universe_source": "explicit_symbols" if symbols else universe,
         "historical_universe": "current_membership_not_point_in_time",
         "coverage": {"requested": len(selected), "scored": total_scored, "excluded": excluded},

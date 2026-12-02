@@ -72,7 +72,7 @@ def build_summary_fields(
 ) -> tuple[dict[str, Any], list[CheckResult]]:
     trend_checks = build_checks(BASE_TREND_SPECS, analysis_context)
     previous_range_check = CheckResult(
-        "前一日振幅低于 50 日均振幅",
+        "最新交易日振幅低于前 50 日均振幅",
         *evaluate_latest_range_below_ma50(analysis_context),
     )
     latest = analysis_context.latest

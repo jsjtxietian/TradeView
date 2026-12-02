@@ -121,6 +121,7 @@ def build_technical_summary(data: dict[str, Any]) -> str:
 
     history = history.copy()
     history["PrevClose"] = history["Close"].shift(1)
+    history["PrevVolume"] = history["Volume"].shift(1)
     history["VolumeMA50Calc"] = history["Volume"].rolling(50).mean()
     latest = history.iloc[-1]
     recent_20 = history.tail(min(20, len(history))).copy()
@@ -148,10 +149,11 @@ def build_technical_summary(data: dict[str, Any]) -> str:
         if require_values(latest_close, recent_high, recent_low) and recent_high != recent_low:
             range_position = float((float(latest_close) - float(recent_low)) / (float(recent_high) - float(recent_low)))
 
-        recent_20["PrevClose"] = recent_20["Close"].shift(1)
-        recent_20["PrevVolume"] = recent_20["Volume"].shift(1)
-        accumulation_days = int(((recent_20["Close"] > recent_20["PrevClose"]) & (recent_20["Volume"] > recent_20["PrevVolume"])).sum())
-        distribution_days = int(((recent_20["Close"] < recent_20["PrevClose"]) & (recent_20["Volume"] > recent_20["PrevVolume"])).sum())
+        valid_prev = recent_20["PrevClose"].notna() & (recent_20["PrevClose"] != 0) & recent_20["PrevVolume"].notna()
+        pct_change = (recent_20["Close"] / recent_20["PrevClose"] - 1).where(valid_prev)
+        higher_volume = recent_20["Volume"] > recent_20["PrevVolume"]
+        accumulation_days = int(((pct_change >= 0.002) & higher_volume).sum())
+        distribution_days = int(((pct_change <= -0.002) & higher_volume).sum())
 
     price_snapshot = [
         f"最新收盘 {data.get('latestCloseText', '-')}",
@@ -191,7 +193,7 @@ def build_technical_summary(data: dict[str, Any]) -> str:
     summary_lines.append("### 吸筹/派发线索")
     if range_position is not None:
         summary_lines.append(f"- 近 20 日区间位置：约处在区间的 {range_position * 100:.0f}% 位置")
-    summary_lines.append(f"- 近 20 日疑似吸筹日 {accumulation_days} 天；疑似派发日 {distribution_days} 天（定义：涨/跌且成交量高于前一日）")
+    summary_lines.append(f"- 近 20 日疑似吸筹日 {accumulation_days} 天；疑似派发日 {distribution_days} 天（定义：涨/跌幅不低于 0.2% 且成交量高于前一日）")
     summary_lines.append("### 最近 20 个交易日原始量价")
     recent_20_raw = history.tail(min(20, len(history)))
     for _, row in recent_20_raw.iterrows():

@@ -388,7 +388,10 @@ class SetupSeries:
                 and status not in {"extended", "invalidated", "no_base"}
             ),
             "actionable": bool(
-                eligible and 0 < risk <= self.p["max_risk"] and status in {"ready", "breakout_confirmed"}
+                eligible
+                and leadership
+                and 0 < risk <= self.p["max_risk"]
+                and status in {"ready", "breakout_confirmed"}
             ),
             "pattern": g["pattern"],
             "close": float(close),

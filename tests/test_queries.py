@@ -15,6 +15,11 @@ def test_daily_changes_reports_coverage_and_never_writes(cached_data):
     result = queries.get_daily_changes(limit=1)
     assert result["as_of_session"] == cached_data["date"]
     assert result["coverage"]["available"] == 2
+    assert result["market"]["regime"] in {"uptrend", "mixed_or_weak", "unknown"}
+    assert isinstance(result["market"]["distributionDays25"], int)
+    assert result["breadth"]["available"] == 2
+    assert result["breadth"]["aboveMA50Count"] >= 0
+    assert result["breadth"]["trendTemplateCount"] >= 0
     assert result["coverage"]["behind_reference"][0]["symbol"] == "OLDER"
     assert result["coverage"]["errors"][0]["symbol"] == "MISSING"
     first = result["items"][0]
@@ -397,3 +402,19 @@ def test_daily_empty_symbols_means_all_and_nonempty_filters(cached_data):
     filtered = queries.get_daily_changes(symbols=["nvda"])
     assert filtered["universe"] == ["NVDA"]
     assert [item["symbol"] for item in filtered["items"]] == ["NVDA"]
+
+
+def test_distribution_days_and_breadth_independent_of_include_unchanged(cached_data):
+    frame = pd.DataFrame(
+        {
+            "Close": [100.0, 99.5, 99.45, 98.0, 99.0],
+            "Volume": [1_000_000.0, 1_200_000.0, 1_300_000.0, 1_500_000.0, 1_800_000.0],
+        }
+    )
+    # Day 1 (-0.5% on higher vol) and Day 3 (-1.46% on higher vol) count; Day 2 (-0.05%) is noise; Day 4 is up.
+    assert queries.count_distribution_days(frame, window=25) == 2
+
+    all_items = queries.get_daily_changes(include_unchanged=True)
+    changed_only = queries.get_daily_changes(include_unchanged=False)
+    assert all_items["breadth"] == changed_only["breadth"]
+    assert all_items["breadth"]["available"] == all_items["coverage"]["available"]

@@ -128,7 +128,19 @@ def test_real_mcp_clients_discover_and_call_tools(server_url, cached_data, monke
                     assert not setups.isError and setups.structuredContent["read_only"]
                     assert setups.structuredContent["schema_version"] == 2
                     assert set(setups.structuredContent["items"][0]) == {
-                        "symbol", "rank", "score", "status", "reasons"}
+                        "symbol",
+                        "rank",
+                        "score",
+                        "status",
+                        "actionable",
+                        "pattern",
+                        "close",
+                        "pivot",
+                        "invalidation_level",
+                        "risk_to_structure",
+                        "reasons",
+                    }
+                    assert "market_regime" in setups.structuredContent
                     setup = await session.call_tool("get_setup_report", {"symbol": "NVDA"})
                     assert not setup.isError and setup.structuredContent["model_version"]
                     assert "details" not in setup.structuredContent
