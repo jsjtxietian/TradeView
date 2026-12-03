@@ -35,7 +35,7 @@ for attempt in range(30):
         time.sleep(1)
 PY
 
-python scripts/sync-market-massive.py --daily --evaluate-alerts
+python scripts/sync-market-massive.py --daily --sync-tickers-if-older-than 30 --evaluate-alerts
 python scripts/update-index-constituents.py --if-older-than-days 30 || true
 
 git add -- data/trade/alerts.json data/trade/alerts_snapshot.json data/trade/watchlist.json data/trade/notes.json trenddeck/resources/universes

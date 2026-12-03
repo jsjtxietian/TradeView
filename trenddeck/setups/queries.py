@@ -123,6 +123,10 @@ def get_setup_report(
         raise ValueError(f"No cached bars for {symbol} at this cutoff")
     cutoff = latest_date(stock)
     model = load_model(model_version)
+    from trenddeck.indicators import evaluate_weinstein_stage
+
+    ticker_info = market_universe.load_ticker_metadata().get(symbol)
+    stage_context = evaluate_weinstein_stage(stock)
     if setup_type == "pullback":
         from trenddeck.setups.pullback import PullbackSeries, compact_context, fingerprints
         from trenddeck.setups.pullback import conditions_markdown as pullback_conditions
@@ -138,6 +142,7 @@ def get_setup_report(
             "status": result["status"],
             "reasons": result["reasons"],
             "actionable": result["actionable"],
+            "stage_context": stage_context,
             "conditions_markdown": pullback_conditions(),
             "model_version": model.version,
             **fingerprints(model),
@@ -146,6 +151,9 @@ def get_setup_report(
             "stale": bool(not benchmark.empty and latest_date(benchmark) > cutoff),
             "coverage": {"bars": len(stock), "benchmark_available": not benchmark.empty},
         }
+        if ticker_info:
+            response["name"] = ticker_info["name"]
+            response["asset_type"] = ticker_info["asset_type"]
         response["pullback"] = compact_context(result)
         if include_details:
             response["details"] = result
@@ -160,6 +168,7 @@ def get_setup_report(
         "score": result["score"],
         "status": result["status"],
         **_compact_base_fields(result),
+        "stage_context": stage_context,
         "reasons": score_reasons(result, model),
         "conditions_markdown": conditions_markdown(model),
         "model_version": model.version,
@@ -170,6 +179,9 @@ def get_setup_report(
         "stale": bool(not benchmark.empty and latest_date(benchmark) > cutoff),
         "coverage": {"bars": len(stock), "benchmark_available": not benchmark.empty},
     }
+    if ticker_info:
+        response["name"] = ticker_info["name"]
+        response["asset_type"] = ticker_info["asset_type"]
     if include_details:
         response["details"] = {
             **result,
@@ -307,6 +319,7 @@ def get_setup_rankings(
             }
     if actionable_only:
         rows = [r for r in rows if r.get("actionable")]
+    ticker_meta = market_universe.load_ticker_metadata()
     items = []
     for row in rows[offset : offset + limit]:
         item = {
@@ -316,6 +329,10 @@ def get_setup_rankings(
             "status": row["status"],
             "reasons": row["reasons"] if setup_type == "pullback" else score_reasons(row, model),
         }
+        info = ticker_meta.get(row["symbol"])
+        if info:
+            item["name"] = info["name"]
+            item["asset_type"] = info["asset_type"]
         if setup_type == "pullback":
             from trenddeck.setups.pullback import compact_context
 

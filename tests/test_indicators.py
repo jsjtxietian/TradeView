@@ -252,3 +252,27 @@ def test_prompt_accumulation_distribution_counts_all_20_days_and_filters_noise()
     data = analyze_frames("TEST", stock, bench)
     summary = build_technical_summary(data)
     assert "近 20 日疑似吸筹日 1 天；疑似派发日 1 天" in summary
+
+
+def test_weinstein_stage_classification_distinguishes_stage2_pullback_and_stage4() -> None:
+    from trenddeck.indicators import evaluate_weinstein_stage
+
+    # Steady uptrend: Stage 2 with positive MA200 slope
+    up = _make_frame(np.linspace(100.0, 220.0, 260))
+    st_up = evaluate_weinstein_stage(up)
+    assert st_up["stage"] == "stage_2"
+    assert st_up["maAlignment"] == "bullish"
+    assert st_up["ma200Slope20d"] is not None and st_up["ma200Slope20d"] > 0.002
+
+    # Uptrend then sharp 2-week dip below MA50 while MA200 is still rising and stack remains bullish -> stage_2_pullback
+    pb_closes = np.r_[np.linspace(100.0, 220.0, 245), np.linspace(215.0, 185.0, 15)]
+    st_pb = evaluate_weinstein_stage(_make_frame(pb_closes))
+    assert st_pb["stage"] == "stage_2_pullback"
+    assert st_pb["ma200Slope20d"] is not None and st_pb["ma200Slope20d"] > 0.002
+
+    # Persistent downtrend: Stage 4 with negative MA200 slope
+    down = _make_frame(np.linspace(220.0, 100.0, 260))
+    st_down = evaluate_weinstein_stage(down)
+    assert st_down["stage"] == "stage_4"
+    assert st_down["maAlignment"] == "bearish"
+    assert st_down["ma200Slope20d"] is not None and st_down["ma200Slope20d"] < -0.002

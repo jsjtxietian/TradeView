@@ -24,14 +24,39 @@ from trenddeck import config, market
 
 VALID_US_TICKER_RE = re.compile(r"^[A-Z]{1,5}(?:-[A-Z])?$")
 UNIVERSES_DIR = config.PACKAGE_ROOT / "resources" / "universes"
+ALLOWED_MARKET_ASSET_TYPES = frozenset({"CS", "ADRC", "ETF"})
+
+_LEVERAGED_INVERSE_ETF_RE = re.compile(
+    r"(?:"
+    r"(?:^|[\s(\-])[-+]?(?:1\.25|1\.5|1\.75|2|2\.5|3|4)x(?:$|[\s)\-,/])"
+    r"|\b(?:leveraged|inverse|ultrapro|proshares\s+ultra|proshares\s+short"
+    r"|direxion\s+daily|graniteshares\s+\d+(?:\.\d+)?x|t-rex\s+\d+(?:\.\d+)?x"
+    r"|defiance\s+daily\s+target|tradr\s+\d+(?:\.\d+)?x|leverage\s+shares)\b"
+    r"|\bultrashort\b(?!\s+(?:bond|income|treasury|municipal|fixed|cash|duration))"
+    r"|\bdaily\s+(?:bull|bear)\b"
+    r"|\b(?:bull|bear)\s+(?:1\.5x|2x|3x|shares)\b"
+    r"|\b(?:1x|2x|3x)\s+(?:short|long|bull|bear)\b"
+    r"|\bshort\s+(?:s&p|qqq|nasdaq|dow|russell|bitcoin|ether|innovation|semiconductor|20\+|7-10)\b"
+    r")",
+    re.IGNORECASE,
+)
 
 _rs_cache: dict[tuple[Any, ...], tuple[str, dict[str, dict[str, float | int]], np.ndarray]] = {}
 _breadth_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
+_ticker_meta_cache: dict[tuple[str, int], dict[str, dict[str, Any]]] = {}
+
+
+def is_leveraged_or_inverse_etf(name: str, asset_type: str) -> bool:
+    """Return True when a ticker is a leveraged or inverse ETF (excluding normal ETFs)."""
+    if str(asset_type or "").strip().upper() != "ETF":
+        return False
+    return bool(_LEVERAGED_INVERSE_ETF_RE.search(str(name or "")))
 
 
 def clear_market_caches() -> None:
     _rs_cache.clear()
     _breadth_cache.clear()
+    _ticker_meta_cache.clear()
 
 
 def _db_mtime_ns(path: Path) -> int:
@@ -113,6 +138,14 @@ def _init_schema(conn: sqlite3.Connection) -> None:
             split_from REAL NOT NULL,
             split_to REAL NOT NULL,
             PRIMARY KEY (symbol, execution_date)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS tickers (
+            symbol TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            asset_type TEXT NOT NULL,
+            primary_exchange TEXT NOT NULL DEFAULT '',
+            is_leveraged_etf INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
         ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS meta (
             key TEXT PRIMARY KEY,
@@ -207,6 +240,160 @@ def fetch_splits_from_massive(
         params = None
         page += 1
     return collected
+
+
+def fetch_tickers_from_massive(
+    api_key: str | None = None,
+    *,
+    base_url: str | None = None,
+    delay_seconds: float = 12.5,
+    progress: Callable[[str], None] | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch active US stock/ADR/ETF reference metadata from Massive (/v3/reference/tickers)."""
+    key = (api_key or get_massive_api_key()).strip()
+    if not key:
+        raise ValueError("未配置 MASSIVE_API_KEY（或 POLYGON_API_KEY）。")
+    root = (base_url or config.MASSIVE_API_BASE_URL).rstrip("/")
+    url: str | None = f"{root}/v3/reference/tickers"
+    params: dict[str, str] | None = {
+        "market": "stocks",
+        "active": "true",
+        "limit": "1000",
+    }
+    headers = {"Authorization": f"Bearer {key}"}
+    collected: list[dict[str, Any]] = []
+    page = 0
+    while url:
+        if page > 0 and delay_seconds > 0:
+            time.sleep(delay_seconds)
+        response = _request_with_retries(
+            lambda u=url, p=params: market.get_session().get(u, params=p, headers=headers, timeout=90),
+            delay_seconds=delay_seconds,
+            label=f"tickers page {page + 1}",
+            progress=progress,
+        )
+        if response.status_code in (401, 403):
+            raise ValueError("Massive API key 无效或当前账户无权限访问 Tickers 接口。")
+        if response.status_code == 429:
+            retry_after = str(response.headers.get("Retry-After", "")).strip()
+            hint = f"，Retry-After: {retry_after}" if retry_after else ""
+            raise market.MarketDataRateLimitError(f"Massive Tickers API 限流: HTTP 429{hint}。")
+        if response.status_code >= 400:
+            raise ValueError(f"Massive Tickers 请求失败: HTTP {response.status_code}")
+        payload = response.json()
+        if not isinstance(payload, dict):
+            break
+        results = payload.get("results") or []
+        if isinstance(results, list):
+            collected.extend(item for item in results if isinstance(item, dict))
+        if progress:
+            progress(f"tickers page {page + 1}: +{len(results)} (total {len(collected)})")
+        next_url = str(payload.get("next_url") or "").strip()
+        url = next_url or None
+        params = None
+        page += 1
+    return collected
+
+
+def save_tickers(
+    raw_tickers: list[dict[str, Any]],
+    *,
+    db_path: Path | None = None,
+) -> int:
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    rows: list[tuple[Any, ...]] = []
+    for item in raw_tickers:
+        symbol = normalize_massive_ticker(item.get("ticker", ""))
+        if not symbol:
+            continue
+        name = str(item.get("name") or "").strip()
+        asset_type = str(item.get("type") or "").strip().upper()
+        primary_exchange = str(item.get("primary_exchange") or "").strip().upper()
+        leveraged = 1 if is_leveraged_or_inverse_etf(name, asset_type) else 0
+        rows.append((symbol, name, asset_type, primary_exchange, leveraged, now))
+    with _connect(db_path) as conn:
+        if rows:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO tickers
+                    (symbol, name, asset_type, primary_exchange, is_leveraged_etf, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('tickers_synced_at', ?)",
+                (now,),
+            )
+    clear_market_caches()
+    return len(rows)
+
+
+def sync_tickers(
+    *,
+    api_key: str | None = None,
+    db_path: Path | None = None,
+    delay_seconds: float = 12.5,
+    max_age_days: int | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """Sync Massive active US ticker reference metadata, optionally skipping if fresh."""
+    path = db_path or get_market_db_path()
+    if max_age_days is not None and path.exists():
+        status = get_market_store_status(path)
+        synced_at = status.get("tickers_synced_at")
+        if synced_at and status.get("tickers_count", 0) > 0:
+            try:
+                age_days = (datetime.now(timezone.utc) - datetime.fromisoformat(synced_at)).total_seconds() / 86400.0
+                if age_days < max_age_days:
+                    return {
+                        "skipped": True,
+                        "reason": f"tickers synced {age_days:.1f}d ago (< {max_age_days}d)",
+                        "tickers_count": status["tickers_count"],
+                    }
+            except ValueError:
+                pass
+    raw = fetch_tickers_from_massive(api_key=api_key, delay_seconds=delay_seconds, progress=progress)
+    saved = save_tickers(raw, db_path=path)
+    return {"skipped": False, "tickers_saved": saved}
+
+
+def load_ticker_metadata(
+    db_path: Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Load cached ticker metadata (symbol -> {name, asset_type, is_leveraged_etf})."""
+    path = db_path or get_market_db_path()
+    if not path.exists():
+        return {}
+    cache_key = (str(path), _db_mtime_ns(path))
+    cached = _ticker_meta_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    try:
+        with _connect(path, read_only=True) as conn:
+            has_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tickers'"
+            ).fetchone()
+            if not has_table:
+                return {}
+            rows = conn.execute(
+                "SELECT symbol, name, asset_type, primary_exchange, is_leveraged_etf FROM tickers"
+            ).fetchall()
+    except sqlite3.Error:
+        return {}
+    meta = {
+        str(sym): {
+            "name": str(name or ""),
+            "asset_type": str(asset_type or ""),
+            "primary_exchange": str(exchange or ""),
+            "is_leveraged_etf": bool(leveraged),
+        }
+        for sym, name, asset_type, exchange, leveraged in rows
+    }
+    if len(_ticker_meta_cache) > 4:
+        _ticker_meta_cache.clear()
+    _ticker_meta_cache[cache_key] = meta
+    return meta
 
 
 def _request_with_retries(
@@ -333,12 +520,19 @@ def get_market_store_status(db_path: Path | None = None) -> dict[str, Any]:
             "earliest_session": None,
             "latest_session": None,
             "splits_count": 0,
+            "tickers_count": 0,
+            "tickers_synced_at": None,
         }
     with _connect(path, read_only=True) as conn:
         row = conn.execute(
             "SELECT COUNT(*), MIN(session_date), MAX(session_date) FROM sessions WHERE bar_count > 0"
         ).fetchone()
         splits_count = conn.execute("SELECT COUNT(*) FROM splits").fetchone()[0]
+        has_tickers = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tickers'"
+        ).fetchone()
+        tickers_count = conn.execute("SELECT COUNT(*) FROM tickers").fetchone()[0] if has_tickers else 0
+        synced_row = conn.execute("SELECT value FROM meta WHERE key = 'tickers_synced_at'").fetchone()
     return {
         "available": bool(row and row[0] > 0),
         "path": str(path),
@@ -346,6 +540,8 @@ def get_market_store_status(db_path: Path | None = None) -> dict[str, Any]:
         "earliest_session": row[1] if row else None,
         "latest_session": row[2] if row else None,
         "splits_count": int(splits_count or 0),
+        "tickers_count": int(tickers_count or 0),
+        "tickers_synced_at": str(synced_row[0]) if synced_row else None,
     }
 
 
@@ -891,6 +1087,58 @@ def get_cached_market_breadth(
     return result
 
 
+def _detect_flatliner_symbols(
+    conn: sqlite3.Connection,
+    symbols: list[str],
+    sessions: list[str],
+    *,
+    window: int = 15,
+    max_total_range_pct: float = 0.02,
+    max_avg_daily_range_pct: float = 0.006,
+) -> set[str]:
+    """Identify cash-buyout pinned stocks and T-bill cash ETFs with near-zero price movement."""
+    if not symbols or len(sessions) < window:
+        return set()
+    recent_start = sessions[-window]
+    target = sessions[-1]
+    grouped: dict[str, list[tuple[float, float, float]]] = {}
+    chunk_size = 400
+    for i in range(0, len(symbols), chunk_size):
+        chunk = symbols[i : i + chunk_size]
+        placeholders = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"""
+            SELECT symbol, high, low, close
+            FROM daily_bars
+            WHERE symbol IN ({placeholders})
+              AND session_date >= ? AND session_date <= ?
+            ORDER BY symbol ASC, session_date ASC
+            """,
+            (*chunk, recent_start, target),
+        ).fetchall()
+        for sym, high, low, close in rows:
+            grouped.setdefault(str(sym), []).append((float(high), float(low), float(close)))
+
+    flatliners: set[str] = set()
+    min_bars = max(10, window - 3)
+    for sym, bars in grouped.items():
+        if len(bars) < min_bars:
+            continue
+        last_close = bars[-1][2]
+        if last_close <= 0:
+            continue
+        max_high = max(b[0] for b in bars)
+        min_low = min(b[1] for b in bars)
+        total_range_pct = (max_high - min_low) / last_close
+        daily_ranges = [(h - lo) / c for h, lo, c in bars if c > 0]
+        if not daily_ranges:
+            continue
+        avg_daily_range_pct = sum(daily_ranges) / len(daily_ranges)
+        if total_range_pct < max_total_range_pct and avg_daily_range_pct < max_avg_daily_range_pct:
+            flatliners.add(sym)
+    return flatliners
+
+
 def select_market_scan_candidates(
     session_date: str | None = None,
     *,
@@ -899,6 +1147,7 @@ def select_market_scan_candidates(
     min_dollar_volume: float = 10_000_000.0,
     min_rs_rating: int = 70,
     max_candidates: int = 300,
+    exclude_flatliners: bool = True,
     db_path: Path | None = None,
 ) -> tuple[str, list[str], dict[str, dict[str, float | int]]]:
     """Fast SQLite pre-filter to pick liquid leaders before running full causal setup scoring."""
@@ -914,6 +1163,18 @@ def select_market_scan_candidates(
 
     sessions = list_trading_sessions(target, db_path=path)
     window_start = sessions[-253]
+    ticker_meta = load_ticker_metadata(db_path=path)
+
+    def _allowed_asset(sym: str) -> bool:
+        if not ticker_meta:
+            return True
+        info = ticker_meta.get(sym)
+        if not info:
+            return True
+        if info["asset_type"] and info["asset_type"] not in ALLOWED_MARKET_ASSET_TYPES:
+            return False
+        return not info["is_leveraged_etf"]
+
     with _connect(path, read_only=True) as conn:
         counts = dict(
             conn.execute(
@@ -927,20 +1188,30 @@ def select_market_scan_candidates(
             ).fetchall()
         )
 
-    if setup_type == "pullback":
-        pool = [
-            sym
-            for sym in ratings
-            if sym != "SPY" and int(counts.get(sym, 0)) >= 253
-        ]
-        pool.sort(key=lambda sym: (-int(ratings[sym]["rs_rating"]), -float(ratings[sym]["avg_dollar_volume_20"]), sym))
-    else:
-        pool = [
-            sym
-            for sym, info in ratings.items()
-            if sym != "SPY"
-            and int(counts.get(sym, 0)) >= 253
-            and int(info["rs_rating"]) >= min_rs_rating
-        ]
-        pool.sort(key=lambda sym: (-int(ratings[sym]["rs_rating"]), -float(ratings[sym]["weighted_return"]), sym))
+        if setup_type == "pullback":
+            pool = [
+                sym
+                for sym in ratings
+                if sym != "SPY" and int(counts.get(sym, 0)) >= 253 and _allowed_asset(sym)
+            ]
+            pool.sort(
+                key=lambda sym: (-int(ratings[sym]["rs_rating"]), -float(ratings[sym]["avg_dollar_volume_20"]), sym)
+            )
+        else:
+            pool = [
+                sym
+                for sym, info in ratings.items()
+                if sym != "SPY"
+                and int(counts.get(sym, 0)) >= 253
+                and int(info["rs_rating"]) >= min_rs_rating
+                and _allowed_asset(sym)
+            ]
+            pool.sort(key=lambda sym: (-int(ratings[sym]["rs_rating"]), -float(ratings[sym]["weighted_return"]), sym))
+
+        if exclude_flatliners and pool:
+            probe = pool[: max_candidates * 2]
+            flatliners = _detect_flatliner_symbols(conn, probe, sessions)
+            if flatliners:
+                pool = [sym for sym in pool if sym not in flatliners]
+
     return target, pool[:max_candidates], ratings

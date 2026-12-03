@@ -80,10 +80,30 @@ def main() -> int:
         action="store_true",
         help="After syncing, evaluate watchlist alerts locally without calling Tiingo.",
     )
+    parser.add_argument(
+        "--sync-tickers",
+        action="store_true",
+        help="Sync active US stock/ADR/ETF reference metadata (/v3/reference/tickers) and exit unless --daily/--start is also set.",
+    )
+    parser.add_argument(
+        "--sync-tickers-if-older-than",
+        type=int,
+        default=None,
+        help="Sync reference tickers only if missing or older than N days.",
+    )
     args = parser.parse_args()
 
     if args.status:
         print(json.dumps(universe.get_market_store_status(), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.sync_tickers and not (args.daily or args.start or args.test):
+        ticker_result = universe.sync_tickers(
+            delay_seconds=args.delay,
+            max_age_days=args.sync_tickers_if_older_than,
+            progress=print,
+        )
+        print(json.dumps(ticker_result, ensure_ascii=False, indent=2))
         return 0
 
     end_date = args.end or _default_end_date()
@@ -120,6 +140,12 @@ def main() -> int:
         sync_splits=not args.no_splits,
         progress=print,
     )
+    if args.sync_tickers or args.sync_tickers_if_older_than is not None:
+        result["tickers_sync"] = universe.sync_tickers(
+            delay_seconds=args.delay,
+            max_age_days=args.sync_tickers_if_older_than,
+            progress=print,
+        )
     if args.evaluate_alerts:
         appended = _evaluate_watchlist_alerts_from_local()
         result["appended_alerts"] = len(appended)

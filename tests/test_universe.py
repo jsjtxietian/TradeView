@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -208,3 +210,61 @@ def test_cross_sectional_rs_and_market_universe_setup_ranking(cached_data, tmp_p
     # Saved index constituent lists exist and have sensible sizes.
     assert len(universe.load_index_constituents("sp500")) >= 480
     assert len(universe.load_index_constituents("ndx100")) >= 90
+
+
+def test_leveraged_etf_detection_and_market_candidate_filtering(tmp_path: Path) -> None:
+    # Verify leveraged/inverse ETF classifier keeps normal ETFs and blocks leveraged/inverse ones.
+    assert universe.is_leveraged_or_inverse_etf("Direxion Daily Semiconductor Bull 3X Shares", "ETF") is True
+    assert universe.is_leveraged_or_inverse_etf("ProShares UltraPro QQQ", "ETF") is True
+    assert universe.is_leveraged_or_inverse_etf("ProShares Short QQQ", "ETF") is True
+    assert universe.is_leveraged_or_inverse_etf("GraniteShares 2x Long NVDA Daily ETF", "ETF") is True
+    assert universe.is_leveraged_or_inverse_etf("ProShares UltraShort QQQ", "ETF") is True
+    assert universe.is_leveraged_or_inverse_etf("VanEck Semiconductor ETF", "ETF") is False
+    assert universe.is_leveraged_or_inverse_etf("Vanguard Short-Term Treasury ETF", "ETF") is False
+    assert universe.is_leveraged_or_inverse_etf("JPMorgan Ultra-Short Income ETF", "ETF") is False
+    assert universe.is_leveraged_or_inverse_etf("2X Corp", "CS") is False
+
+    db_path = tmp_path / "filter.sqlite"
+    dates = [d.strftime("%Y-%m-%d") for d in pd.bdate_range("2025-01-02", periods=260)]
+    for i, day in enumerate(dates):
+        normal_close = 100.0 + i * 0.6
+        # M&A buyout stock: surged earlier so high RS, then pinned dead-flat around 250 for last 20 sessions.
+        buyout_close = 100.0 + i * 0.7 if i < 240 else 250.0 + (i % 2) * 0.05
+        buyout_spread = 0.002 if i >= 240 else 0.015
+        rows = [
+            {"T": "SPY", "o": 100.0 + i * 0.1, "h": 101.0 + i * 0.1, "l": 99.0 + i * 0.1, "c": 100.0 + i * 0.1, "v": 2_000_000},
+            {"T": "NVDA", "o": normal_close, "h": normal_close * 1.015, "l": normal_close * 0.985, "c": normal_close, "v": 1_500_000},
+            {"T": "ASML", "o": normal_close, "h": normal_close * 1.015, "l": normal_close * 0.985, "c": normal_close, "v": 1_500_000},
+            {"T": "SMH", "o": normal_close, "h": normal_close * 1.015, "l": normal_close * 0.985, "c": normal_close, "v": 1_500_000},
+            {"T": "SOXL", "o": normal_close * 1.2, "h": normal_close * 1.23, "l": normal_close * 1.17, "c": normal_close * 1.2, "v": 2_000_000},
+            {"T": "PREF", "o": normal_close, "h": normal_close * 1.015, "l": normal_close * 0.985, "c": normal_close, "v": 1_500_000},
+            {
+                "T": "MNA",
+                "o": buyout_close,
+                "h": buyout_close * (1 + buyout_spread),
+                "l": buyout_close * (1 - buyout_spread),
+                "c": buyout_close,
+                "v": 1_500_000,
+            },
+        ]
+        universe.save_grouped_daily(day, rows, db_path=db_path)
+
+    universe.save_tickers(
+        [
+            {"ticker": "NVDA", "name": "NVIDIA Corp", "type": "CS", "primary_exchange": "XNAS"},
+            {"ticker": "ASML", "name": "ASML Holding N.V.", "type": "ADRC", "primary_exchange": "XNAS"},
+            {"ticker": "SMH", "name": "VanEck Semiconductor ETF", "type": "ETF", "primary_exchange": "XNAS"},
+            {"ticker": "SOXL", "name": "Direxion Daily Semiconductor Bull 3X Shares", "type": "ETF", "primary_exchange": "ARCX"},
+            {"ticker": "PREF", "name": "Some Preferred Stock", "type": "PFD", "primary_exchange": "XNYS"},
+            {"ticker": "MNA", "name": "Acquired Target Inc.", "type": "CS", "primary_exchange": "XNYS"},
+        ],
+        db_path=db_path,
+    )
+
+    _, candidates, _ = universe.select_market_scan_candidates(dates[-1], min_rs_rating=1, db_path=db_path)
+    assert "NVDA" in candidates
+    assert "ASML" in candidates
+    assert "SMH" in candidates
+    assert "SOXL" not in candidates
+    assert "PREF" not in candidates
+    assert "MNA" not in candidates

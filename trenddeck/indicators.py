@@ -1363,3 +1363,100 @@ def classify_recent_sparkline_direction(values: np.ndarray) -> str:
     if move_pct <= -0.015 and slope < 0:
         return "down"
     return "flat"
+
+
+def evaluate_weinstein_stage(history: pd.DataFrame) -> dict[str, Any]:
+    """Classify Weinstein/Minervini stage (Stage 1/2/2-pullback/3/4) using MA200 slope and MA stack."""
+    if history.empty:
+        return {
+            "stage": "unknown",
+            "ma200Slope20d": None,
+            "ma200Slope60d": None,
+            "maAlignment": "unknown",
+            "closeAboveMA50": None,
+            "closeAboveMA150": None,
+            "closeAboveMA200": None,
+        }
+    frame = history if "MA200" in history.columns else add_indicators(history)
+    latest = frame.iloc[-1]
+    close = float(latest["Close"]) if pd.notna(latest.get("Close")) else np.nan
+    ma50 = float(latest["MA50"]) if pd.notna(latest.get("MA50")) else np.nan
+    ma150 = float(latest["MA150"]) if pd.notna(latest.get("MA150")) else np.nan
+    ma200 = float(latest["MA200"]) if pd.notna(latest.get("MA200")) else np.nan
+
+    close_above_50 = None if pd.isna(ma50) else bool(close > ma50)
+    close_above_150 = None if pd.isna(ma150) else bool(close > ma150)
+    close_above_200 = None if pd.isna(ma200) else bool(close > ma200)
+
+    if pd.isna(ma200) or pd.isna(close):
+        return {
+            "stage": "unknown",
+            "ma200Slope20d": None,
+            "ma200Slope60d": None,
+            "maAlignment": "unknown",
+            "closeAboveMA50": close_above_50,
+            "closeAboveMA150": close_above_150,
+            "closeAboveMA200": close_above_200,
+        }
+
+    ma200_series = frame["MA200"].dropna()
+    slope_20 = (
+        float(ma200_series.iloc[-1] / ma200_series.iloc[-21] - 1)
+        if len(ma200_series) >= 21 and ma200_series.iloc[-21] > 0
+        else None
+    )
+    slope_60 = (
+        float(ma200_series.iloc[-1] / ma200_series.iloc[-61] - 1)
+        if len(ma200_series) >= 61 and ma200_series.iloc[-61] > 0
+        else None
+    )
+
+    if not pd.isna(ma50) and not pd.isna(ma150):
+        if ma50 > ma150 > ma200:
+            alignment = "bullish"
+        elif ma50 < ma150 < ma200:
+            alignment = "bearish"
+        else:
+            alignment = "mixed"
+    else:
+        alignment = "unknown"
+
+    rising_20 = slope_20 is not None and slope_20 > 0.002
+    falling_20 = slope_20 is not None and slope_20 < -0.002
+    flat_20 = slope_20 is not None and -0.002 <= slope_20 <= 0.002
+
+    if alignment == "bullish" and close_above_50 and close_above_200 and rising_20:
+        stage = "stage_2"
+    elif (
+        rising_20
+        and not close_above_50
+        and (alignment == "bullish" or (not pd.isna(ma150) and ma150 > ma200 and close >= ma200 * 0.98))
+    ):
+        stage = "stage_2_pullback"
+    elif (not close_above_200 and falling_20) or (
+        alignment == "bearish" and not close_above_200 and (slope_20 is None or slope_20 <= 0.0)
+    ):
+        stage = "stage_4"
+    elif (
+        (flat_20 or falling_20)
+        and slope_60 is not None
+        and slope_60 > 0.005
+        and not close_above_50
+    ) or (
+        flat_20 and alignment == "bullish" and not close_above_50
+    ):
+        stage = "stage_3"
+    elif alignment == "bullish" and close_above_200 and (slope_20 is None or slope_20 >= 0.0):
+        stage = "stage_2"
+    else:
+        stage = "stage_1"
+
+    return {
+        "stage": stage,
+        "ma200Slope20d": None if slope_20 is None else round(slope_20, 4),
+        "ma200Slope60d": None if slope_60 is None else round(slope_60, 4),
+        "maAlignment": alignment,
+        "closeAboveMA50": close_above_50,
+        "closeAboveMA150": close_above_150,
+        "closeAboveMA200": close_above_200,
+    }

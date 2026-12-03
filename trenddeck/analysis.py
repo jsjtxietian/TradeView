@@ -28,6 +28,7 @@ from trenddeck.indicators import (
     build_trend_sparkline,
     compute_rs_proxy,
     evaluate_latest_range_below_ma50,
+    evaluate_weinstein_stage,
     flatten_buy_indicator_groups,
     serialize_checks,
     summarize_check_group,
@@ -320,6 +321,7 @@ def analyze_frames(
         "rsRating": market_rs_rating,
         "rsDetail": rs_detail,
         "exitRisk": exit_risk,
+        "stageContext": evaluate_weinstein_stage(history),
         "sourceNotes": [
             note
             for note in [
