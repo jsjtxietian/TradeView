@@ -268,3 +268,14 @@ def test_leveraged_etf_detection_and_market_candidate_filtering(tmp_path: Path) 
     assert "SOXL" not in candidates
     assert "PREF" not in candidates
     assert "MNA" not in candidates
+
+    # RS percentile distribution uses pure CS+ADRC equities only:
+    # SOXL (leveraged ETF with higher return than NVDA/ASML) must NOT push NVDA/ASML down from 99,
+    # while SMH (normal ETF) still gets mapped to a valid 1-99 rating against the equity distribution.
+    _, ratings = universe.compute_market_rs_ratings(dates[-1], db_path=db_path)
+    assert ratings["NVDA"]["rs_benchmark_member"] is True
+    assert ratings["ASML"]["rs_benchmark_member"] is True
+    assert ratings["SMH"]["rs_benchmark_member"] is False
+    assert ratings["SOXL"]["rs_benchmark_member"] is False
+    assert ratings["NVDA"]["rs_rating"] >= 66  # top among the 3 CS/ADRC equities (NVDA, ASML, MNA)
+    assert 1 <= ratings["SMH"]["rs_rating"] <= 99

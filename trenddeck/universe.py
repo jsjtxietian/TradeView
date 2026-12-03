@@ -25,6 +25,7 @@ from trenddeck import config, market
 VALID_US_TICKER_RE = re.compile(r"^[A-Z]{1,5}(?:-[A-Z])?$")
 UNIVERSES_DIR = config.PACKAGE_ROOT / "resources" / "universes"
 ALLOWED_MARKET_ASSET_TYPES = frozenset({"CS", "ADRC", "ETF"})
+EQUITY_RS_BENCHMARK_TYPES = frozenset({"CS", "ADRC"})
 
 _LEVERAGED_INVERSE_ETF_RE = re.compile(
     r"(?:"
@@ -835,16 +836,51 @@ def compute_market_rs_ratings(
     if not scored:
         return target, {}
 
-    scored.sort(key=lambda item: (item[1], item[0]))
-    total = len(scored)
+    ticker_meta = load_ticker_metadata(db_path=path)
+    if ticker_meta:
+        equity_scored = [
+            item
+            for item in scored
+            if (info := ticker_meta.get(item[0])) is not None
+            and info["asset_type"] in EQUITY_RS_BENCHMARK_TYPES
+        ]
+    else:
+        equity_scored = []
+    if not equity_scored:
+        equity_scored = list(scored)
+
+    equity_scored.sort(key=lambda item: (item[1], item[0]))
+    total_eq = len(equity_scored)
+    eq_returns = np.array([item[1] for item in equity_scored], dtype=float)
+    equity_symbols = {item[0] for item in equity_scored}
+
     ratings: dict[str, dict[str, float | int]] = {}
-    for rank_idx, (sym, weighted, latest_close, dv) in enumerate(scored):
-        pct = 99 if total == 1 else int(np.clip(np.floor(rank_idx / (total - 1) * 98) + 1, 1, 99))
+    for rank_idx, (sym, weighted, latest_close, dv) in enumerate(equity_scored):
+        pct = 99 if total_eq == 1 else int(np.clip(np.floor(rank_idx / (total_eq - 1) * 98) + 1, 1, 99))
         ratings[sym] = {
             "rs_rating": pct,
             "weighted_return": round(float(weighted), 4),
             "close": round(float(latest_close), 4),
             "avg_dollar_volume_20": round(float(dv), 2),
+            "rs_benchmark_member": True,
+        }
+
+    # Score non-benchmark instruments (e.g. normal ETFs) against the pure CS+ADRC equity distribution
+    # so leveraged/inverse/bond ETFs never dilute stock RS percentiles.
+    for sym, weighted, latest_close, dv in scored:
+        if sym in equity_symbols:
+            continue
+        if total_eq == 1:
+            pct = 99 if weighted >= eq_returns[0] else 1
+        else:
+            pos = int(np.searchsorted(eq_returns, weighted, side="right"))
+            pct = int(np.clip(np.floor(pos / total_eq * 98) + 1, 1, 99))
+        ratings[sym] = {
+            "rs_rating": pct,
+            "weighted_return": round(float(weighted), 4),
+            "close": round(float(latest_close), 4),
+            "avg_dollar_volume_20": round(float(dv), 2),
+            "rs_benchmark_member": False,
         }
     return target, ratings
 
@@ -867,7 +903,12 @@ def get_cached_market_rs_ratings(
         min_dollar_volume=min_dollar_volume,
         db_path=path,
     )
-    sorted_returns = np.sort(np.array([float(v["weighted_return"]) for v in ratings.values()], dtype=float))
+    benchmark_vals = [
+        float(v["weighted_return"])
+        for v in ratings.values()
+        if v.get("rs_benchmark_member", True)
+    ]
+    sorted_returns = np.sort(np.array(benchmark_vals, dtype=float))
     entry = (target, ratings, sorted_returns)
     if len(_rs_cache) > 16:
         _rs_cache.clear()

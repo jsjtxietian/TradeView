@@ -304,7 +304,7 @@ def get_setup_rankings(
             row["universe_rank"] = i + 1
             if setup_type == "base":
                 row["percentile"] = round(100 * (len(rows) - 1 - i) / max(len(rows) - 1, 1), 2)
-        rs_universe_size = len(rs_ratings)
+        rs_universe_size = sum(1 for info in rs_ratings.values() if info.get("rs_benchmark_member", True))
         if cache_key is not None:
             if len(_rankings_cache) > 12:
                 _rankings_cache.clear()
