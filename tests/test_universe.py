@@ -190,4 +190,21 @@ def test_cross_sectional_rs_and_market_universe_setup_ranking(cached_data, tmp_p
     report = setup_queries.get_setup_report("LEAD")
     assert report["symbol"] == "LEAD"
     assert report["as_of_session"] == dates[-1]
+    assert report["rs_rating"] == 99
     assert report["score"] is not None and report["score"] > 50
+
+    # Market breadth computes allMarket, sp500, and ndx100 layers causally.
+    breadth = universe.get_cached_market_breadth(dates[-1], db_path=db_path)
+    assert breadth is not None
+    assert breadth["as_of_session"] == dates[-1]
+    assert breadth["allMarket"]["count"] == 4
+    assert breadth["allMarket"]["aboveMA50Pct"] == pytest.approx(0.75)
+    assert breadth["allMarket"]["aboveMA50Delta5d"] is not None
+
+    # Repeat rankings call hits process cache and produces identical results.
+    cached_rankings = setup_queries.get_setup_rankings(universe="market", limit=10)
+    assert cached_rankings["items"] == rankings["items"]
+
+    # Saved index constituent lists exist and have sensible sizes.
+    assert len(universe.load_index_constituents("sp500")) >= 480
+    assert len(universe.load_index_constituents("ndx100")) >= 90

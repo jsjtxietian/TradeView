@@ -6,6 +6,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from trenddeck import universe as market_universe
 from trenddeck.alerts import (
     evaluate_watchlist_alerts,
 )
@@ -224,7 +225,16 @@ def analyze_symbol(
             tiingo_api_key=tiingo_api_key,
         )
     )
-    result = analyze_frames(normalized, raw_history, raw_benchmark_history, comparison_normalized, raw_comparison_history)
+    latest_day = raw_history["Date"].iloc[-1].strftime("%Y-%m-%d")
+    market_rs_rating = market_universe.lookup_symbol_rs_rating(normalized, latest_day)
+    result = analyze_frames(
+        normalized,
+        raw_history,
+        raw_benchmark_history,
+        comparison_normalized,
+        raw_comparison_history,
+        market_rs_rating=market_rs_rating,
+    )
     return set_cached(cache_key, result)
 
 
@@ -234,6 +244,7 @@ def analyze_frames(
     raw_benchmark_history: pd.DataFrame,
     comparison_normalized: str = DEFAULT_BENCHMARK,
     raw_comparison_history: pd.DataFrame | None = None,
+    market_rs_rating: int | None = None,
 ) -> dict[str, Any]:
     """Pure analysis shared by the web API and cache-only MCP queries."""
     if raw_history.empty:
@@ -258,6 +269,7 @@ def analyze_frames(
         latest=history.iloc[-1],
         rs_score=rs_score,
         rs_detail=rs_detail,
+        market_rs_rating=market_rs_rating,
     )
     summary_fields, trend_checks = build_summary_fields(normalized, history, analysis_context)
     buy_indicator_groups_by_window = {
@@ -305,6 +317,7 @@ def analyze_frames(
         "advancedTrendTotal": advanced_trend_total,
         "advancedTrendStatus": advanced_trend_status,
         "rsScore": None if rs_score is None else round(float(rs_score), 1),
+        "rsRating": market_rs_rating,
         "rsDetail": rs_detail,
         "exitRisk": exit_risk,
         "sourceNotes": [
@@ -376,14 +389,19 @@ def summary_payload(
     if not raw_benchmark_history.empty:
         benchmark_history = add_indicators(raw_benchmark_history)
         rs_score, rs_detail = compute_rs_proxy(history, benchmark_history)
+    market_rs_rating = market_universe.lookup_symbol_rs_rating(
+        normalized, history["Date"].iloc[-1].strftime("%Y-%m-%d")
+    )
     analysis_context = AnalysisContext(
         stock=history,
         benchmark=benchmark_history,
         latest=history.iloc[-1],
         rs_score=rs_score,
         rs_detail=rs_detail,
+        market_rs_rating=market_rs_rating,
     )
     data, _ = build_summary_fields(normalized, history, analysis_context)
+    data["rsRating"] = market_rs_rating
     return set_cached(cache_key, data)
 
 

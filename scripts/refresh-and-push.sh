@@ -35,17 +35,18 @@ for attempt in range(30):
         time.sleep(1)
 PY
 
-python scripts/refresh-cache.py
+python scripts/sync-market-massive.py --daily --evaluate-alerts
+python scripts/update-index-constituents.py --if-older-than-days 30 || true
 
-git add -- data/stock data/trade/alerts.json data/trade/alerts_snapshot.json data/trade/watchlist.json data/trade/notes.json
+git add -- data/trade/alerts.json data/trade/alerts_snapshot.json data/trade/watchlist.json data/trade/notes.json trenddeck/resources/universes
 
 if git diff --cached --quiet; then
-    echo "No market-data, alert, watchlist, or note changes to commit."
+    echo "No alert, watchlist, note, or constituent changes to commit."
     exit 0
 fi
 
 git -c user.name="TrendDeck Bot" \
     -c user.email="trenddeck-bot@users.noreply.github.com" \
-    commit -m "Update market data $(date +%F)"
+    commit -m "Update daily alerts and market metadata $(date +%F)"
 
 git push

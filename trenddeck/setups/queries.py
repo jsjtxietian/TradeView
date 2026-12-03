@@ -13,6 +13,12 @@ from trenddeck.setups.engine import score_setup
 from trenddeck.setups.explanations import conditions_markdown, score_reasons
 from trenddeck.setups.model import MODEL_VERSION, load_model
 
+_rankings_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+
+def clear_setup_caches() -> None:
+    _rankings_cache.clear()
+
 
 def valid_setup_type(setup_type: str) -> str:
     if setup_type not in {"base", "pullback"}:
@@ -31,15 +37,12 @@ def _read_setup_history(
         if not frame.empty:
             return frame
         return read_history(symbol, as_of)
-    frame = read_history(symbol, as_of)
-    if not frame.empty:
-        return frame
-    return market_universe.load_market_history(symbol, as_of)
+    return read_history(symbol, as_of)
 
 
 def universe_symbols(symbols: list[str] | None, universe: str = "watchlist") -> list[str]:
-    if universe not in {"watchlist", "cache", "market"}:
-        raise ValueError("universe must be watchlist, cache, or market")
+    if universe not in {"watchlist", "cache", "market", "sp500", "ndx100"}:
+        raise ValueError("universe must be watchlist, cache, market, sp500, or ndx100")
     if symbols:
         if len(symbols) > 200:
             raise ValueError("At most 200 symbols")
@@ -50,6 +53,11 @@ def universe_symbols(symbols: list[str] | None, universe: str = "watchlist") -> 
             for p in market.STOCK_DIR.glob("*_3y_history.csv")
             if not p.name.startswith("SPY_")
         )
+    if universe in {"sp500", "ndx100"}:
+        constituents = market_universe.load_index_constituents(universe)
+        if not constituents:
+            raise ValueError(f"Constituent list for {universe} is unavailable.")
+        return constituents
     if universe == "market":
         _, candidates, _ = market_universe.select_market_scan_candidates()
         return candidates
@@ -71,6 +79,7 @@ def _compact_base_fields(result: dict[str, Any]) -> dict[str, Any]:
         "pattern": result.get("pattern"),
         "trend_phase": result.get("trend_phase"),
         "leadership": bool(result.get("leadership", False)),
+        "rs_rating": result.get("market_rs_rating"),
         "rs_new_high_before_price": bool(relative.get("rs_new_high_before_price", False)),
         "close": result.get("close"),
         "pivot": geometry.get("pivot") if geometry.get("base_id") else None,
@@ -89,6 +98,7 @@ def _compact_ranking_base_fields(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "actionable": bool(row.get("actionable", False)),
         "pattern": row.get("pattern"),
+        "rs_rating": row.get("market_rs_rating"),
         "rs_new_high_before_price": bool(relative.get("rs_new_high_before_price", False)),
         "close": row.get("close"),
         "pivot": geometry.get("pivot") if has_base else None,
@@ -140,7 +150,8 @@ def get_setup_report(
         if include_details:
             response["details"] = result
         return _with_chart(response, stock, result, setup_type, include_chart, benchmark=benchmark)
-    result = score_setup(stock, benchmark, cutoff, model)
+    rs_rating = market_universe.lookup_symbol_rs_rating(symbol, cutoff)
+    result = score_setup(stock, benchmark, cutoff, model, market_rs_rating=rs_rating)
     response = {
         "schema_version": 2,
         "read_only": True,
@@ -191,59 +202,109 @@ def get_setup_rankings(
     model = load_model(model_version)
     if not 1 <= limit <= 100 or not 0 <= offset <= 10000:
         raise ValueError("limit must be 1..100; offset 0..10000")
-    use_market_store = universe == "market" and not symbols
-    rs_ratings: dict[str, dict[str, float | int]] = {}
-    if use_market_store:
-        session, selected, rs_ratings = market_universe.select_market_scan_candidates(
-            as_of,
-            setup_type=setup_type,
-        )
-        benchmark = _read_setup_history("SPY", session, prefer_market=True)
+    use_market_store = universe in {"market", "sp500", "ndx100"} and not symbols
+    db_path = market_universe.get_market_db_path()
+    db_mtime = market_universe._db_mtime_ns(db_path) if db_path.exists() else 0
+    cache_key = (
+        (universe, as_of, setup_type, model.version, model.config_hash, model.engine_hash, str(db_path), db_mtime)
+        if use_market_store
+        else None
+    )
+    cached_bundle = _rankings_cache.get(cache_key) if cache_key is not None else None
+    if cached_bundle is not None:
+        session = cached_bundle["session"]
+        benchmark_regime = cached_bundle["market_regime"]
+        selected = cached_bundle["selected"]
+        rows = list(cached_bundle["rows"])
+        excluded = cached_bundle["excluded"]
+        total_scored = cached_bundle["total_scored"]
+        rs_universe_size = cached_bundle["rs_universe_size"]
     else:
-        selected = universe_symbols(symbols, universe)
-        benchmark = read_history("SPY", as_of)
-    if benchmark.empty:
-        raise ValueError("SPY cache required to establish a common ranking session")
-    session = latest_date(benchmark)
-    rows, excluded = [], []
-    for symbol in selected:
-        try:
-            frame = _read_setup_history(symbol, session, prefer_market=use_market_store)
-            if frame.empty:
-                excluded.append({"symbol": symbol, "reason": "missing"})
-                continue
-            if latest_date(frame) != session:
-                excluded.append({"symbol": symbol, "reason": "stale", "latest_session": latest_date(frame)})
-                continue
-            # Missing middle sessions can distort contractions and rolling windows.
-            expected = benchmark.Date.tail(253)
-            expected = expected[expected >= frame.Date.iloc[0]]
-            if not expected.isin(frame.Date).all():
-                excluded.append({"symbol": symbol, "reason": "missing_sessions"})
-                continue
-            if setup_type == "pullback":
-                from trenddeck.setups.pullback import PullbackSeries
+        rs_ratings: dict[str, dict[str, float | int]] = {}
+        if universe == "market" and not symbols:
+            session, selected, rs_ratings = market_universe.select_market_scan_candidates(
+                as_of,
+                setup_type=setup_type,
+            )
+            benchmark = _read_setup_history("SPY", session, prefer_market=True)
+        elif universe in {"sp500", "ndx100"} and not symbols:
+            selected = universe_symbols(None, universe)
+            benchmark = _read_setup_history("SPY", as_of, prefer_market=True)
+            if not benchmark.empty:
+                try:
+                    _, rs_ratings, _ = market_universe.get_cached_market_rs_ratings(latest_date(benchmark))
+                except ValueError:
+                    rs_ratings = {}
+        else:
+            selected = universe_symbols(symbols, universe)
+            benchmark = read_history("SPY", as_of)
+            if not benchmark.empty and db_path.exists():
+                try:
+                    _, rs_ratings, _ = market_universe.get_cached_market_rs_ratings(latest_date(benchmark))
+                except ValueError:
+                    rs_ratings = {}
+        if benchmark.empty:
+            raise ValueError("SPY cache required to establish a common ranking session")
+        session = latest_date(benchmark)
+        benchmark_regime = _benchmark_regime(benchmark)
+        rows, excluded = [], []
+        for symbol in selected:
+            try:
+                frame = _read_setup_history(symbol, session, prefer_market=use_market_store)
+                if frame.empty:
+                    excluded.append({"symbol": symbol, "reason": "missing"})
+                    continue
+                if latest_date(frame) != session:
+                    excluded.append({"symbol": symbol, "reason": "stale", "latest_session": latest_date(frame)})
+                    continue
+                # Missing middle sessions can distort contractions and rolling windows.
+                expected = benchmark.Date.tail(253)
+                expected = expected[expected >= frame.Date.iloc[0]]
+                if not expected.isin(frame.Date).all():
+                    excluded.append({"symbol": symbol, "reason": "missing_sessions"})
+                    continue
+                sym_rs = (
+                    int(rs_ratings[symbol]["rs_rating"])
+                    if symbol in rs_ratings
+                    else market_universe.lookup_symbol_rs_rating(symbol, session)
+                )
+                if setup_type == "pullback":
+                    from trenddeck.setups.pullback import PullbackSeries
 
-                report = PullbackSeries(frame, benchmark, model).report()
-            else:
-                report = score_setup(frame, benchmark, model=model)
-            if report["status"] == "insufficient_history":
-                excluded.append({"symbol": symbol, "reason": report["status"], "bars": len(frame)})
-                continue
-            rows.append({"symbol": symbol, **report})
-        except (ValueError, OSError, KeyError) as exc:
-            excluded.append({"symbol": symbol, "reason": "invalid_data", "detail": str(exc)})
-    if setup_type == "pullback":
-        from trenddeck.setups.pullback import STATUS_ORDER
+                    report = PullbackSeries(frame, benchmark, model).report()
+                    report["market_rs_rating"] = sym_rs
+                else:
+                    report = score_setup(frame, benchmark, model=model, market_rs_rating=sym_rs)
+                if report["status"] == "insufficient_history":
+                    excluded.append({"symbol": symbol, "reason": report["status"], "bars": len(frame)})
+                    continue
+                rows.append({"symbol": symbol, **report})
+            except (ValueError, OSError, KeyError) as exc:
+                excluded.append({"symbol": symbol, "reason": "invalid_data", "detail": str(exc)})
+        if setup_type == "pullback":
+            from trenddeck.setups.pullback import STATUS_ORDER
 
-        rows.sort(key=lambda r: (STATUS_ORDER[r["status"]], r["symbol"]))
-    else:
-        rows.sort(key=lambda r: (-r["score"], r["symbol"]))
-    total_scored = len(rows)
-    for i, row in enumerate(rows):
-        row["universe_rank"] = i + 1
-        if setup_type == "base":
-            row["percentile"] = round(100 * (len(rows) - 1 - i) / max(len(rows) - 1, 1), 2)
+            rows.sort(key=lambda r: (STATUS_ORDER[r["status"]], r["symbol"]))
+        else:
+            rows.sort(key=lambda r: (-r["score"], r["symbol"]))
+        total_scored = len(rows)
+        for i, row in enumerate(rows):
+            row["universe_rank"] = i + 1
+            if setup_type == "base":
+                row["percentile"] = round(100 * (len(rows) - 1 - i) / max(len(rows) - 1, 1), 2)
+        rs_universe_size = len(rs_ratings)
+        if cache_key is not None:
+            if len(_rankings_cache) > 12:
+                _rankings_cache.clear()
+            _rankings_cache[cache_key] = {
+                "session": session,
+                "market_regime": benchmark_regime,
+                "selected": selected,
+                "rows": list(rows),
+                "excluded": excluded,
+                "total_scored": total_scored,
+                "rs_universe_size": rs_universe_size,
+            }
     if actionable_only:
         rows = [r for r in rows if r.get("actionable")]
     items = []
@@ -259,11 +320,10 @@ def get_setup_rankings(
             from trenddeck.setups.pullback import compact_context
 
             item["actionable"] = row["actionable"]
+            item["rs_rating"] = row.get("market_rs_rating")
             item["pullback"] = compact_context(row)
         else:
             item.update(_compact_ranking_base_fields(row))
-        if use_market_store and row["symbol"] in rs_ratings:
-            item["rs_rating"] = int(rs_ratings[row["symbol"]]["rs_rating"])
         if include_details:
             item["details"] = row
         items.append(item)
@@ -275,7 +335,7 @@ def get_setup_rankings(
         "read_only": True,
         "requested_as_of": as_of,
         "as_of_session": session,
-        "market_regime": _benchmark_regime(benchmark),
+        "market_regime": benchmark_regime,
         "universe_source": "explicit_symbols" if symbols else universe,
         "historical_universe": "current_membership_not_point_in_time",
         "coverage": {"requested": len(selected), "scored": total_scored, "excluded": excluded},
@@ -285,7 +345,7 @@ def get_setup_rankings(
         "next_offset": offset + limit if offset + limit < len(rows) else None,
     }
     if use_market_store:
-        response["market_rs_universe_size"] = len(rs_ratings)
+        response["market_rs_universe_size"] = rs_universe_size
     if include_details:
         response["details"] = {
             "universe": selected,

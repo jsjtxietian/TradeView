@@ -180,7 +180,7 @@ class SetupSeries:
     def pivot_failures(self, i: int, current_geometry: dict[str, Any]) -> list[dict[str, Any]]:
         return self.bases.failures(i + 1)
 
-    def score(self, index: int | None = None) -> dict[str, Any]:
+    def score(self, index: int | None = None, *, market_rs_rating: int | None = None) -> dict[str, Any]:
         i = len(self.c) - 1 if index is None else index
         if i < 0 or i >= len(self.c):
             raise ValueError("No bars at requested cutoff")
@@ -281,12 +281,17 @@ class SetupSeries:
                     - 1
                 )
                 relative = relative_context(aligned, self.p)
+        base_rs_component = (
+            unit(float(market_rs_rating), 50.0, 95.0)
+            if market_rs_rating is not None
+            else (unit(rs, -0.05, 0.20) if rs is not None else 0.0)
+        )
         parts = {
             "trend": sum(checks.values()) / len(checks),
             "structure": g["pattern_strength"],
             "tightness": g["tightness"],
             "volume": g["volume_quality"],
-            "relative_strength": unit(rs, -0.05, 0.20) if rs is not None else 0.0,
+            "relative_strength": base_rs_component,
             "location": 1 - unit(abs(distance), 0.01, 0.10),
             "risk": 1 - unit(risk, 0.04, 0.12),
         }
@@ -410,6 +415,7 @@ class SetupSeries:
             "trend_checks": {k: bool(x) for k, x in checks.items()},
             "strict_price_template": bool(all(checks.values())),
             "relative_return_63": rs,
+            "market_rs_rating": market_rs_rating,
             "relative_context": relative,
             "risk_evidence": damage,
             "pivot_failure_events": failures,
@@ -460,10 +466,12 @@ def score_setup(
     benchmark: pd.DataFrame | None = None,
     as_of: str | None = None,
     model: SetupModel | None = None,
+    *,
+    market_rs_rating: int | None = None,
 ) -> dict[str, Any]:
     # Cut before validation/preparation so even malformed future rows cannot affect history.
     if as_of is not None:
         frame = frame.loc[pd.to_datetime(frame.Date) <= pd.Timestamp(as_of)]
         if benchmark is not None and not benchmark.empty:
             benchmark = benchmark.loc[pd.to_datetime(benchmark.Date) <= pd.Timestamp(as_of)]
-    return SetupSeries(frame, benchmark, model).score()
+    return SetupSeries(frame, benchmark, model).score(market_rs_rating=market_rs_rating)

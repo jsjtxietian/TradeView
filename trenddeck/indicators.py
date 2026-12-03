@@ -42,6 +42,7 @@ class AnalysisContext:
     latest: pd.Series
     rs_score: float | None
     rs_detail: str
+    market_rs_rating: int | None = None
 
 
 def add_indicators(frame: pd.DataFrame) -> pd.DataFrame:
@@ -148,6 +149,11 @@ def evaluate_near_52w_high(context: AnalysisContext) -> tuple[bool | None, str]:
 
 
 def evaluate_rs_proxy_threshold(context: AnalysisContext) -> tuple[bool | None, str]:
+    if context.market_rs_rating is not None:
+        return (
+            bool(context.market_rs_rating >= 70),
+            f"全美股横截面 RS Rating: {context.market_rs_rating}/99（门槛 70）",
+        )
     if context.rs_score is None:
         return None, context.rs_detail
     return bool(context.rs_score >= RELATIVE_MARKET_SCORE_THRESHOLD), context.rs_detail

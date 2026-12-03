@@ -6,7 +6,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from trenddeck import alerts, market, storage
+from trenddeck import alerts, config, market, storage, universe
+from trenddeck.setups import queries as setup_queries
 
 
 @pytest.fixture(autouse=True)
@@ -33,7 +34,11 @@ def cached_data(tmp_path, monkeypatch):
     monkeypatch.setattr(alerts, "ALERTS_FILE", trade / "alerts.json")
     monkeypatch.setattr(alerts, "ALERTS_SNAPSHOT_FILE", trade / "alerts_snapshot.json")
     monkeypatch.setattr(alerts, "TRADE_DIR", trade)
+    monkeypatch.setattr(config, "MARKET_DB_FILE", tmp_path / "local" / "market" / "us_daily.sqlite")
     market._memory_cache.clear()
+    universe.clear_market_caches()
+    setup_queries.clear_setup_caches()
+    universe.clear_market_caches()
 
     def forbidden(*args, **kwargs):
         raise AssertionError("Read-only queries must never fetch or save market data")
@@ -75,3 +80,5 @@ def cached_data(tmp_path, monkeypatch):
         "previous": dates[-2].strftime("%Y-%m-%d"),
     }
     market._memory_cache.clear()
+    universe.clear_market_caches()
+    setup_queries.clear_setup_caches()

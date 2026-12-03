@@ -11,6 +11,7 @@ from typing import Any
 import pandas as pd
 
 from trenddeck import market, storage
+from trenddeck import universe as market_universe
 from trenddeck.alerts import load_alert_log, prune_alert_snapshot
 from trenddeck.analysis import analyze_frames, build_summary_fields, serialize_history
 from trenddeck.config import DEFAULT_BENCHMARK, DEFAULT_HISTORY_PERIOD, SECTOR_THEME_ETFS
@@ -104,24 +105,44 @@ def latest_date(frame: pd.DataFrame) -> str | None:
 
 
 def read_history(symbol: str, end_date: str | None = None) -> pd.DataFrame:
-    # Read disk directly: a separate refresh process or Git update must not leave
-    # an agent reading the web process's 30-minute memory cache.
+    # Prefer the local Massive SQLite store when fresh; fall back to Tiingo CSV cache.
+    massive_frame = pd.DataFrame()
+    if market_universe.get_market_db_path().exists():
+        try:
+            massive_frame = market_universe.load_market_history(symbol, end_date)
+        except (OSError, ValueError):
+            massive_frame = pd.DataFrame()
+
+    csv_frame = pd.DataFrame()
     try:
-        frame = market.load_history_cache(symbol, "3y")
+        csv_frame = market.load_history_cache(symbol, "3y")
     except (OSError, ValueError, KeyError) as exc:
-        raise ValueError(f"Cannot read the local price cache for {symbol}.") from exc
-    if frame.empty:
-        return frame
-    required = {"Date", "Open", "High", "Low", "Close", "Volume"}
-    if not required.issubset(frame.columns):
-        raise ValueError(f"The local price cache for {symbol} is missing OHLCV columns.")
-    frame = frame.sort_values("Date").drop_duplicates("Date", keep="last")
-    if end_date:
-        frame = frame.loc[frame["Date"] <= pd.Timestamp(end_date)]
-    return frame.reset_index(drop=True)
+        if massive_frame.empty:
+            raise ValueError(f"Cannot read the local price cache for {symbol}.") from exc
+    if not csv_frame.empty:
+        required = {"Date", "Open", "High", "Low", "Close", "Volume"}
+        if not required.issubset(csv_frame.columns):
+            if massive_frame.empty:
+                raise ValueError(f"The local price cache for {symbol} is missing OHLCV columns.")
+            csv_frame = pd.DataFrame()
+        else:
+            csv_frame = csv_frame.sort_values("Date").drop_duplicates("Date", keep="last")
+            if end_date:
+                csv_frame = csv_frame.loc[csv_frame["Date"] <= pd.Timestamp(end_date)]
+            csv_frame = csv_frame.reset_index(drop=True)
+
+    if not massive_frame.empty:
+        if csv_frame.empty or massive_frame["Date"].iloc[-1] >= csv_frame["Date"].iloc[-1]:
+            return massive_frame.reset_index(drop=True)
+    return csv_frame
 
 
-def context_for(frame: pd.DataFrame, benchmark: pd.DataFrame) -> AnalysisContext:
+def context_for(
+    frame: pd.DataFrame,
+    benchmark: pd.DataFrame,
+    *,
+    market_rs_rating: int | None = None,
+) -> AnalysisContext:
     history = add_indicators(frame)
     aligned_benchmark = (
         benchmark.loc[benchmark["Date"] <= frame["Date"].iloc[-1]] if not benchmark.empty else benchmark
@@ -132,11 +153,12 @@ def context_for(frame: pd.DataFrame, benchmark: pd.DataFrame) -> AnalysisContext
         if not enriched_benchmark.empty
         else (None, "SPY cache unavailable")
     )
-    return AnalysisContext(history, enriched_benchmark, history.iloc[-1], score, detail)
+    return AnalysisContext(history, enriched_benchmark, history.iloc[-1], score, detail, market_rs_rating)
 
 
 def compact_summary(symbol: str, frame: pd.DataFrame, benchmark: pd.DataFrame) -> dict[str, Any]:
-    context = context_for(frame, benchmark)
+    rs_rating = market_universe.lookup_symbol_rs_rating(symbol, latest_date(frame))
+    context = context_for(frame, benchmark, market_rs_rating=rs_rating)
     summary, checks = build_summary_fields(symbol, context.stock, context)
     keys = (
         "symbol",
@@ -157,6 +179,7 @@ def compact_summary(symbol: str, frame: pd.DataFrame, benchmark: pd.DataFrame) -
     )
     result = {key: summary[key] for key in keys}
     result["rsScore"] = None if context.rs_score is None else round(context.rs_score, 1)
+    result["rsRating"] = rs_rating
     result["checks"] = {
         spec.key: {"name": check.name, "passed": check.passed}
         for spec, check in zip(BASE_TREND_SPECS, checks)
@@ -257,6 +280,37 @@ def benchmark_market_regime(frame: pd.DataFrame) -> str:
         return "unknown"
     close = frame["Close"]
     return "uptrend" if close.iloc[-1] > close.tail(50).mean() > close.tail(200).mean() else "mixed_or_weak"
+
+
+def build_indices_snapshot(session_date: str) -> list[dict[str, Any]]:
+    """Summarize major US benchmark ETFs (SPY, QQQ, IWM) from local storage up to session_date."""
+    snapshots: list[dict[str, Any]] = []
+    for symbol, label in (("SPY", "标普500"), ("QQQ", "纳指100"), ("IWM", "罗素2000")):
+        try:
+            frame = read_history(symbol, session_date)
+        except ValueError:
+            continue
+        if frame.empty or latest_date(frame) != session_date:
+            continue
+        c = frame["Close"].to_numpy(dtype=float)
+        latest_close = float(c[-1])
+        daily_chg = float(c[-1] / c[-2] - 1) if len(c) >= 2 and c[-2] > 0 else None
+        five_chg = float(c[-1] / c[-6] - 1) if len(c) >= 6 and c[-6] > 0 else None
+        snapshots.append(
+            {
+                "symbol": symbol,
+                "label": label,
+                "latestClose": round(latest_close, 4),
+                "dailyChangePct": None if daily_chg is None else round(daily_chg, 4),
+                "fiveDayChangePct": None if five_chg is None else round(five_chg, 4),
+                "aboveMA20": bool(len(c) >= 20 and latest_close > c[-20:].mean()),
+                "aboveMA50": bool(len(c) >= 50 and latest_close > c[-50:].mean()),
+                "aboveMA200": bool(len(c) >= 200 and latest_close > c[-200:].mean()),
+                "regime": benchmark_market_regime(frame),
+                "distributionDays25": count_distribution_days(frame, 25),
+            }
+        )
+    return snapshots
 
 
 def build_sector_leadership(benchmark: pd.DataFrame, session_date: str) -> dict[str, Any]:
@@ -447,7 +501,9 @@ def get_daily_changes(
         "latest_reference_session": latest_reference,
         "snapshot_id": fingerprint,
         "market": market_summary,
+        "indices": build_indices_snapshot(session_date),
         "breadth": breadth,
+        "marketBreadth": market_universe.get_cached_market_breadth(session_date),
         "sectorLeadership": build_sector_leadership(benchmark, session_date),
         "coverage": {
             "requested": len(universe),
@@ -474,7 +530,8 @@ def get_symbol_analysis(symbol: str, as_of: str | None = None) -> dict[str, Any]
         )
     session = latest_date(frame)
     benchmark = read_history(DEFAULT_BENCHMARK, session)
-    data = analyze_frames(symbol, frame, benchmark)
+    rs_rating = market_universe.lookup_symbol_rs_rating(symbol, session)
+    data = analyze_frames(symbol, frame, benchmark, market_rs_rating=rs_rating)
     # The report adds paginated OHLCV separately; retain all indicator windows
     # but omit duplicate chart payloads from the analysis section.
     for key in (

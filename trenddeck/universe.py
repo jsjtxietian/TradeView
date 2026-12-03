@@ -8,6 +8,7 @@ redownloading historical bars.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import time
@@ -22,6 +23,35 @@ import pandas as pd
 from trenddeck import config, market
 
 VALID_US_TICKER_RE = re.compile(r"^[A-Z]{1,5}(?:-[A-Z])?$")
+UNIVERSES_DIR = config.PACKAGE_ROOT / "resources" / "universes"
+
+_rs_cache: dict[tuple[Any, ...], tuple[str, dict[str, dict[str, float | int]], np.ndarray]] = {}
+_breadth_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+
+def clear_market_caches() -> None:
+    _rs_cache.clear()
+    _breadth_cache.clear()
+
+
+def _db_mtime_ns(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+def load_index_constituents(name: str) -> list[str]:
+    """Load saved constituent tickers for 'sp500' or 'ndx100' from package resources."""
+    key = name.strip().lower()
+    if key not in {"sp500", "ndx100"}:
+        raise ValueError("Index universe must be sp500 or ndx100")
+    path = UNIVERSES_DIR / f"{key}.json"
+    if not path.exists():
+        return []
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    raw = payload.get("symbols", []) if isinstance(payload, dict) else []
+    return [sym for item in raw if (sym := normalize_massive_ticker(str(item)))]
 
 
 def get_market_db_path() -> Path:
@@ -623,6 +653,244 @@ def compute_market_rs_ratings(
     return target, ratings
 
 
+def get_cached_market_rs_ratings(
+    session_date: str | None = None,
+    *,
+    min_price: float = 5.0,
+    min_dollar_volume: float = 10_000_000.0,
+    db_path: Path | None = None,
+) -> tuple[str, dict[str, dict[str, float | int]], np.ndarray]:
+    path = db_path or get_market_db_path()
+    cache_key = (str(path), _db_mtime_ns(path), session_date, min_price, min_dollar_volume)
+    cached = _rs_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    target, ratings = compute_market_rs_ratings(
+        session_date,
+        min_price=min_price,
+        min_dollar_volume=min_dollar_volume,
+        db_path=path,
+    )
+    sorted_returns = np.sort(np.array([float(v["weighted_return"]) for v in ratings.values()], dtype=float))
+    entry = (target, ratings, sorted_returns)
+    if len(_rs_cache) > 16:
+        _rs_cache.clear()
+    _rs_cache[cache_key] = entry
+    return entry
+
+
+def lookup_symbol_rs_rating(
+    symbol: str,
+    session_date: str | None = None,
+    *,
+    db_path: Path | None = None,
+) -> int | None:
+    """Return 1-99 cross-sectional US-market RS Rating for symbol, or None if unavailable."""
+    path = db_path or get_market_db_path()
+    if not path.exists():
+        return None
+    normalized = normalize_massive_ticker(symbol)
+    if not normalized:
+        return None
+    try:
+        target, ratings, sorted_returns = get_cached_market_rs_ratings(session_date, db_path=path)
+    except (ValueError, FileNotFoundError, sqlite3.Error):
+        return None
+    if normalized in ratings:
+        return int(ratings[normalized]["rs_rating"])
+    if len(sorted_returns) == 0:
+        return None
+    # Fallback for symbols outside the $10M liquid pool: rank against the liquid distribution.
+    frame = load_market_history(normalized, target, db_path=path)
+    if len(frame) < 253 or frame["Date"].iloc[-1].strftime("%Y-%m-%d") != target:
+        return None
+    c = frame["Close"].to_numpy(dtype=float)
+    latest = c[-1]
+    weights = ((63, 0.4), (126, 0.2), (189, 0.2), (252, 0.2))
+    weighted = 0.0
+    for horizon, weight in weights:
+        base = c[-horizon - 1]
+        if base <= 0:
+            return None
+        weighted += (latest / base - 1.0) * weight
+    if not np.isfinite(weighted):
+        return None
+    if len(sorted_returns) == 1:
+        return 99 if weighted >= sorted_returns[0] else 1
+    pos = int(np.searchsorted(sorted_returns, weighted, side="right"))
+    return int(np.clip(np.floor(pos / len(sorted_returns) * 98) + 1, 1, 99))
+
+
+def compute_market_breadth(
+    session_date: str | None = None,
+    *,
+    min_price: float = 5.0,
+    min_dollar_volume: float = 10_000_000.0,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Compute causal 3-layer market breadth (allMarket, sp500, ndx100) from local SQLite."""
+    path = db_path or get_market_db_path()
+    if not path.exists():
+        return None
+    sessions = list_trading_sessions(session_date, db_path=path)
+    if len(sessions) < 200:
+        return None
+    target = sessions[-1]
+    window_start = sessions[max(0, len(sessions) - 258)]
+    vol_start = sessions[max(0, len(sessions) - 20)]
+    sp500_set = set(load_index_constituents("sp500"))
+    ndx100_set = set(load_index_constituents("ndx100"))
+
+    with _connect(path, read_only=True) as conn:
+        splits_by_symbol = _cumulative_split_factors(conn, target)
+        liquid_rows = conn.execute(
+            """
+            SELECT symbol
+            FROM daily_bars
+            WHERE session_date >= ? AND session_date <= ?
+            GROUP BY symbol
+            HAVING COUNT(*) >= 18 AND AVG(close * volume) >= ?
+            """,
+            (vol_start, target, float(min_dollar_volume)),
+        ).fetchall()
+        liquid_set = {str(r[0]) for r in liquid_rows}
+        all_symbols = sorted(liquid_set | sp500_set | ndx100_set)
+        if not all_symbols:
+            return None
+
+        buckets: dict[str, dict[str, int]] = {
+            name: {
+                "count": 0,
+                "ma20_n": 0,
+                "above_ma20": 0,
+                "ma50_n": 0,
+                "above_ma50": 0,
+                "ma50_prev_n": 0,
+                "above_ma50_prev": 0,
+                "ma200_n": 0,
+                "above_ma200": 0,
+                "high52w": 0,
+                "low52w": 0,
+            }
+            for name in ("allMarket", "sp500", "ndx100")
+        }
+
+        def record(bucket_name: str, stats: dict[str, Any]) -> None:
+            b = buckets[bucket_name]
+            b["count"] += 1
+            if stats["above_ma20"] is not None:
+                b["ma20_n"] += 1
+                b["above_ma20"] += int(stats["above_ma20"])
+            if stats["above_ma50"] is not None:
+                b["ma50_n"] += 1
+                b["above_ma50"] += int(stats["above_ma50"])
+            if stats["above_ma50_prev"] is not None:
+                b["ma50_prev_n"] += 1
+                b["above_ma50_prev"] += int(stats["above_ma50_prev"])
+            if stats["above_ma200"] is not None:
+                b["ma200_n"] += 1
+                b["above_ma200"] += int(stats["above_ma200"])
+            if stats["high52w"]:
+                b["high52w"] += 1
+            if stats["low52w"]:
+                b["low52w"] += 1
+
+        chunk_size = 250
+        for offset in range(0, len(all_symbols), chunk_size):
+            chunk = all_symbols[offset : offset + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"""
+                SELECT symbol, session_date, high, low, close
+                FROM daily_bars
+                WHERE symbol IN ({placeholders}) AND session_date >= ? AND session_date <= ?
+                ORDER BY symbol ASC, session_date ASC
+                """,
+                (*chunk, window_start, target),
+            ).fetchall()
+            grouped: dict[str, list[tuple[str, float, float, float]]] = {}
+            for sym, day, h, lo, c in rows:
+                grouped.setdefault(str(sym), []).append((str(day), float(h), float(lo), float(c)))
+
+            for sym, bars in grouped.items():
+                if not bars or bars[-1][0] != target:
+                    continue
+                dates_arr = [b[0] for b in bars]
+                h_arr = np.array([b[1] for b in bars], dtype=float)
+                lo_arr = np.array([b[2] for b in bars], dtype=float)
+                c_arr = np.array([b[3] for b in bars], dtype=float)
+                events = splits_by_symbol.get(sym)
+                if events:
+                    factor = np.ones(len(bars), dtype=float)
+                    dates_np = np.array(dates_arr, dtype=str)
+                    for exec_date, ratio in events:
+                        factor[dates_np < exec_date] *= ratio
+                    h_arr *= factor
+                    lo_arr *= factor
+                    c_arr *= factor
+
+                n = len(c_arr)
+                latest_close = float(c_arr[-1])
+                stats = {
+                    "above_ma20": bool(latest_close > c_arr[-20:].mean()) if n >= 20 else None,
+                    "above_ma50": bool(latest_close > c_arr[-50:].mean()) if n >= 50 else None,
+                    "above_ma50_prev": bool(c_arr[-6] > c_arr[-55:-5].mean()) if n >= 55 else None,
+                    "above_ma200": bool(latest_close > c_arr[-200:].mean()) if n >= 200 else None,
+                    "high52w": bool(n >= 252 and h_arr[-1] >= h_arr[-252:].max()),
+                    "low52w": bool(n >= 252 and lo_arr[-1] <= lo_arr[-252:].min()),
+                }
+                if sym in liquid_set and latest_close >= min_price:
+                    record("allMarket", stats)
+                if sym in sp500_set:
+                    record("sp500", stats)
+                if sym in ndx100_set:
+                    record("ndx100", stats)
+
+    def finalize(b: dict[str, int]) -> dict[str, Any]:
+        ma50_pct = round(b["above_ma50"] / b["ma50_n"], 4) if b["ma50_n"] else None
+        ma50_prev_pct = round(b["above_ma50_prev"] / b["ma50_prev_n"], 4) if b["ma50_prev_n"] else None
+        return {
+            "count": b["count"],
+            "aboveMA20Pct": round(b["above_ma20"] / b["ma20_n"], 4) if b["ma20_n"] else None,
+            "aboveMA50Pct": ma50_pct,
+            "aboveMA200Pct": round(b["above_ma200"] / b["ma200_n"], 4) if b["ma200_n"] else None,
+            "aboveMA50Delta5d": (
+                round(ma50_pct - ma50_prev_pct, 4)
+                if ma50_pct is not None and ma50_prev_pct is not None
+                else None
+            ),
+            "high52wCount": b["high52w"],
+            "low52wCount": b["low52w"],
+            "netNewHighs": b["high52w"] - b["low52w"],
+        }
+
+    return {
+        "as_of_session": target,
+        "allMarket": finalize(buckets["allMarket"]),
+        "sp500": finalize(buckets["sp500"]),
+        "ndx100": finalize(buckets["ndx100"]),
+    }
+
+
+def get_cached_market_breadth(
+    session_date: str | None = None,
+    *,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    path = db_path or get_market_db_path()
+    if not path.exists():
+        return None
+    cache_key = (str(path), _db_mtime_ns(path), session_date)
+    if cache_key in _breadth_cache:
+        return _breadth_cache[cache_key]
+    result = compute_market_breadth(session_date, db_path=path)
+    if result is not None:
+        if len(_breadth_cache) > 16:
+            _breadth_cache.clear()
+        _breadth_cache[cache_key] = result
+    return result
+
+
 def select_market_scan_candidates(
     session_date: str | None = None,
     *,
@@ -635,7 +903,7 @@ def select_market_scan_candidates(
 ) -> tuple[str, list[str], dict[str, dict[str, float | int]]]:
     """Fast SQLite pre-filter to pick liquid leaders before running full causal setup scoring."""
     path = db_path or get_market_db_path()
-    target, ratings = compute_market_rs_ratings(
+    target, ratings, _ = get_cached_market_rs_ratings(
         session_date,
         min_price=min_price,
         min_dollar_volume=min_dollar_volume,

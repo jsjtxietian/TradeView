@@ -134,6 +134,7 @@ def test_real_mcp_clients_discover_and_call_tools(server_url, cached_data, monke
                         "status",
                         "actionable",
                         "pattern",
+                        "rs_rating",
                         "rs_new_high_before_price",
                         "close",
                         "pivot",

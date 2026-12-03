@@ -28,7 +28,28 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from trenddeck import universe  # noqa: E402
+from trenddeck import alerts, queries, storage, universe  # noqa: E402
+from trenddeck.analysis import build_summary_fields  # noqa: E402
+from trenddeck.config import DEFAULT_BENCHMARK  # noqa: E402
+
+
+def _evaluate_watchlist_alerts_from_local() -> list[dict[str, object]]:
+    """Evaluate watchlist alerts purely from local Massive/CSV storage (zero Tiingo calls)."""
+    symbols = storage.load_configured_watchlist_symbols()
+    benchmark = queries.read_history(DEFAULT_BENCHMARK)
+    items: list[dict[str, object]] = []
+    for symbol in symbols:
+        try:
+            frame = benchmark if symbol == DEFAULT_BENCHMARK else queries.read_history(symbol)
+            if frame.empty:
+                continue
+            rs_rating = universe.lookup_symbol_rs_rating(symbol, queries.latest_date(frame))
+            ctx = queries.context_for(frame, benchmark, market_rs_rating=rs_rating)
+            data, _ = build_summary_fields(symbol, ctx.stock, ctx)
+            items.append({"symbol": symbol, "data": data, "error": None})
+        except Exception:
+            continue
+    return alerts.evaluate_watchlist_alerts(items)
 
 
 def _default_end_date() -> str:
@@ -54,6 +75,11 @@ def main() -> int:
     )
     parser.add_argument("--max-requests", type=int, default=None, help="Optional cap on API requests for this run.")
     parser.add_argument("--no-splits", action="store_true", help="Skip syncing stock split events.")
+    parser.add_argument(
+        "--evaluate-alerts",
+        action="store_true",
+        help="After syncing, evaluate watchlist alerts locally without calling Tiingo.",
+    )
     args = parser.parse_args()
 
     if args.status:
@@ -94,6 +120,9 @@ def main() -> int:
         sync_splits=not args.no_splits,
         progress=print,
     )
+    if args.evaluate_alerts:
+        appended = _evaluate_watchlist_alerts_from_local()
+        result["appended_alerts"] = len(appended)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
