@@ -25840,5 +25840,23 @@
     "message": "近 5 个交易日累计上涨 +10.6%。",
     "createdAt": "2026-12-02T23:09:13Z",
     "timeLabel": "12/03 07:09"
+  },
+  {
+    "symbol": "SCHD",
+    "message": "已不再满足趋势模板。",
+    "createdAt": "2026-12-03T23:06:22Z",
+    "timeLabel": "12/04 07:06"
+  },
+  {
+    "symbol": "PG",
+    "message": "已不再满足趋势模板。",
+    "createdAt": "2026-12-03T23:06:22Z",
+    "timeLabel": "12/04 07:06"
+  },
+  {
+    "symbol": "XLV",
+    "message": "已不再满足趋势模板。",
+    "createdAt": "2026-12-03T23:06:22Z",
+    "timeLabel": "12/04 07:06"
   }
 ]
