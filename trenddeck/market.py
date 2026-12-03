@@ -374,6 +374,19 @@ def load_history(
         return cached.copy()
 
     disk_cached = load_history_cache(symbol, period)
+    if not force_refresh:
+        from trenddeck import universe as market_universe
+
+        if market_universe.get_market_db_path().exists():
+            try:
+                massive_frame = market_universe.load_market_history(symbol)
+            except (OSError, ValueError):
+                massive_frame = pd.DataFrame()
+            if not massive_frame.empty and (
+                disk_cached.empty or massive_frame["Date"].iloc[-1] >= disk_cached["Date"].iloc[-1]
+            ):
+                massive_frame.attrs["source_note"] = f"{symbol} 使用本地 Massive SQLite 全市场日线。"
+                return set_cached(cache_key, massive_frame.copy()).copy()
     legacy_cache_needs_rebuild = not disk_cached.empty and not is_preferred_price_mode(disk_cached)
     if not force_refresh and not disk_cached.empty:
         return set_cached(cache_key, disk_cached.copy()).copy()

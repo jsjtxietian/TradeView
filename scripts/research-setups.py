@@ -18,7 +18,11 @@ def main() -> None:
     parser.add_argument("--start", default="2024-06-03")
     parser.add_argument("--end", required=True, help="Inclusive signal AND outcome cutoff YYYY-MM-DD")
     parser.add_argument("--holdout-start", default="2026-01-01")
-    parser.add_argument("--universe", choices=["watchlist", "cache"], default="cache")
+    parser.add_argument(
+        "--universe",
+        choices=["watchlist", "cache", "market", "sp500", "ndx100"],
+        default="watchlist",
+    )
     parser.add_argument("--symbols", help="Comma-separated explicit symbols (overrides universe)")
     parser.add_argument("--horizon", type=int, default=20)
     parser.add_argument("--step", type=int, default=20)

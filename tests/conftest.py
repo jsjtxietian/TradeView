@@ -11,14 +11,17 @@ from trenddeck.setups import queries as setup_queries
 
 
 @pytest.fixture(autouse=True)
-def isolate_test_proxies(monkeypatch):
-    """Loopback HTTP tests must not depend on a developer's proxy configuration."""
+def isolate_test_proxies(monkeypatch, tmp_path):
+    """Loopback HTTP tests must not depend on a developer's proxy or live Massive DB."""
     import os
 
     for name in list(os.environ):
         if name.lower().endswith("_proxy"):
             monkeypatch.delenv(name)
     monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setattr(config, "MARKET_DB_FILE", tmp_path / "isolated_market.sqlite")
+    universe.clear_market_caches()
+    setup_queries.clear_setup_caches()
 
 
 @pytest.fixture

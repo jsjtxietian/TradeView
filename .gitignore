@@ -13,6 +13,7 @@ books/
 tmp/
 1.txt
 data/imports/
+data/stock/*.csv
 todo.md
 U*.TRANSACTIONS.*.csv
 U*.TRADES.json
