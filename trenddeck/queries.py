@@ -227,10 +227,28 @@ def session_changes(current: dict[str, Any], previous: dict[str, Any] | None) ->
 
 
 def metadata() -> dict[str, Any]:
+    has_massive = market_universe.get_market_db_path().exists()
+    source = (
+        "local Massive US-equity SQLite (split-adjusted; Tiingo CSV fallback)"
+        if has_massive
+        else "local Tiingo daily cache"
+    )
+    limitations = (
+        [
+            "Store dates are data cutoffs, not proof that the latest scheduled refresh succeeded.",
+            "rsRating is a 1-99 cross-sectional percentile across liquid US equities in the local Massive store; rsScore is the local weighted excess-return proxy versus SPY.",
+            "Massive SQLite bars are causally split-adjusted (excluding cash dividends/ETF distributions) and omit OTC securities (include_otc=false).",
+        ]
+        if has_massive
+        else [
+            "Cache dates are data cutoffs, not proof that the latest scheduled refresh succeeded.",
+            "RS is a local weighted excess-return score versus SPY, not the official IBD percentile.",
+        ]
+    )
     return {
         "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "source": "local Tiingo daily cache",
+        "source": source,
         "read_only": True,
         "refresh_status": "not_tracked",
         "units": {
@@ -238,10 +256,7 @@ def metadata() -> dict[str, Any]:
             "volume": "shares",
             "volume_ratio": "multiple of 50-session average",
         },
-        "limitations": [
-            "Cache dates are data cutoffs, not proof that the latest scheduled refresh succeeded.",
-            "RS is a local weighted excess-return score versus SPY, not the official IBD percentile.",
-        ],
+        "limitations": limitations,
     }
 
 

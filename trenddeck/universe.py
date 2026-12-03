@@ -1195,7 +1195,7 @@ def select_market_scan_candidates(
                 if sym != "SPY" and int(counts.get(sym, 0)) >= 253 and _allowed_asset(sym)
             ]
             pool.sort(
-                key=lambda sym: (-int(ratings[sym]["rs_rating"]), -float(ratings[sym]["avg_dollar_volume_20"]), sym)
+                key=lambda sym: (-float(ratings[sym]["avg_dollar_volume_20"]), -int(ratings[sym]["rs_rating"]), sym)
             )
         else:
             pool = [

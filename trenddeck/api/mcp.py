@@ -94,14 +94,15 @@ def _register_read_tools(server: FastMCP) -> None:
         setup_type: str = "base",
         include_chart: bool = False,
     ) -> Annotated[CallToolResult, dict[str, Any]]:
-        """Return entry-quality score, actionable levels, stateless exit-risk facts,
-        Chinese reasons and Markdown scoring conditions. Schema 2 is compact by default
-        and includes actionable, close, pivot, distance_to_pivot, invalidation_level,
-        risk_to_structure, pattern, trend_phase, leadership, rs_new_high_before_price,
-        market_regime and exit_risk for base setups.
-        include_details adds full diagnostics under details. Cache only; as_of is an
-        inclusive YYYY-MM-DD cutoff. The score evaluates entry conditions, not profit
-        or an exit policy.
+        """Return entry-quality score, actionable levels, Weinstein stage_context,
+        stateless exit_risk facts, Chinese reasons and Markdown scoring conditions.
+        Schema 2 is compact by default and includes name, asset_type, actionable, close,
+        pivot, distance_to_pivot, invalidation_level, risk_to_structure, pattern,
+        trend_phase, leadership, rs_rating, rs_new_high_before_price, market_regime,
+        stage_context and exit_risk for base setups.
+        include_details adds full diagnostics under details. Local store only (Massive
+        SQLite first, Tiingo CSV fallback); as_of is an inclusive YYYY-MM-DD cutoff.
+        The score evaluates entry conditions, not profit or an exit policy.
         setup_type='pullback' observes the first repair base after a deep correction:
         returns stages/evidence with score=null, separately from the default base score.
         include_chart adds a native PNG image with OHLCV, moving averages, 50-day
@@ -140,18 +141,20 @@ def _register_read_tools(server: FastMCP) -> None:
         include_details: bool = False,
         setup_type: str = "base",
     ) -> dict[str, Any]:
-        """Rank current watchlist, universe='cache', universe='market' (full liquid US
-        market), universe='sp500', or universe='ndx100' on a common cached SPY session.
-        Market/index scans read the local Massive SQLite store with 1-99 cross-sectional
-        RS ratings and are cached per session for instant pagination/filtering.
+        """Rank current watchlist, universe='cache', universe='market' (top 300 liquid
+        CS/ADRC/non-leveraged ETFs from local Massive SQLite: RS >= 70 ranked by RS for
+        base, or top 300 by 20-day dollar volume for pullback; excludes buyout
+        flatliners), universe='sp500', or universe='ndx100' on a common cached SPY
+        session. Market/index scans compute 1-99 cross-sectional RS ratings across the
+        liquid US universe and are cached per session for fast pagination/filtering.
         Explicit symbols override universe membership. Missing/stale/short histories are
         reported in coverage. Historical membership is current, not point-in-time.
-        Schema 2 returns top-level market_regime, symbol/rank/score/status/actionable/
-        pattern/rs_rating/rs_new_high_before_price/close/pivot/invalidation_level/
-        risk_to_structure/Chinese reasons plus shared Markdown scoring conditions.
-        include_details adds full per-item diagnostics under details. actionable_only
-        selects ready/confirmed breakouts with qualified prior-advance leadership and
-        structural risk.
+        Schema 2 returns top-level market_regime, symbol/name/asset_type/rank/score/
+        status/actionable/pattern/rs_rating/rs_new_high_before_price/close/pivot/
+        invalidation_level/risk_to_structure/Chinese reasons plus shared Markdown
+        scoring conditions. include_details adds full per-item diagnostics under details.
+        actionable_only selects ready/confirmed breakouts with qualified prior-advance
+        leadership and structural risk.
         No network, model inference, refresh or writes. Follow next_offset for more rows.
         setup_type='pullback' orders by observation stage then symbol, not a quality
         score. score is null; inspect actionable, rs_rating, pullback and reasons.
@@ -239,13 +242,14 @@ def _register_state_tools(server: FastMCP) -> None:
         before: str | None = None,
     ) -> dict[str, Any]:
         """Detailed technical report for any stock: shared web analysis, trend checks,
-        multi-window buy/sell observations, RS versus cached SPY, notes, holdings,
-        latest saved alerts, and OHLCV with MA20/50/150/200. No LLM report generation.
-        This tool can write price caches: refresh defaults to false (cache only,
-        even on a cache miss). true requests and saves this symbol's latest daily
-        data, bypasses cooldown, and reports upstream failures as errors; it does
-        not change watchlists, notes or alerts. SPY is not separately refreshed;
-        check benchmark_session for stale context.
+        Weinstein stageContext, stateless exitRisk, multi-window buy/sell observations,
+        1-99 US-market rsRating and RS versus cached SPY, notes, holdings, latest saved
+        alerts, and OHLCV with MA20/50/150/200. No LLM report generation.
+        By default refresh=false reads local storage only (Massive US-equity SQLite
+        first, Tiingo CSV fallback). refresh=true fetches on-demand daily history from
+        Tiingo into local CSV cache, bypasses cooldown, and reports upstream failures
+        as errors; it does not change watchlists, notes or alerts. SPY is not separately
+        refreshed; check benchmark_session for stale context.
         as_of is an inclusive YYYY-MM-DD analysis cutoff. history_limit is 1-500
         (default 60). Pass history.next_before as before to get older history pages,
         keeping as_of fixed and refresh=false; before affects history, not analysis.

@@ -12,10 +12,11 @@ Runtime layout:
 
 Data layout:
 
-- `data/stock/` is committed to Git and is automatically updated by the scheduled refresh job.
-- `data/trade/alerts.json`, `data/trade/alerts_snapshot.json`, `data/trade/watchlist.json`, and `data/trade/notes.json` are staged by the scheduled refresh job.
-- MCP credentials live only in the Git-ignored local `local/.env` (mode 600 on Linux). Installation creates a random token when missing and preserves it on subsequent updates; see `docs/config.env.example`.
-- `local/secrets.toml` contains the migrated Tiingo keys; reference material lives in `local/ref/`. All of `local/` is Git-ignored.
+- `local/market/us_daily.sqlite` (Git-ignored) is the primary EOD US-equity store, updated daily by `scripts/sync-market-massive.py` (Massive Grouped Daily bars, splits, and monthly reference ticker metadata).
+- `data/stock/*.csv` is Git-ignored and used only as an optional on-demand Tiingo CSV fallback (when `refresh=true` or web `拉新` is invoked explicitly, e.g. for OTC tickers omitted by Massive).
+- `data/trade/alerts.json`, `data/trade/alerts_snapshot.json`, `data/trade/watchlist.json`, `data/trade/notes.json`, and `trenddeck/resources/universes/{sp500,ndx100}.json` are Git-tracked and staged by the scheduled refresh job.
+- MCP credentials and `MASSIVE_API_KEY` live only in the Git-ignored local `local/.env` (mode 600 on Linux). Installation creates a random MCP token when missing and preserves it on subsequent updates; see `docs/config.env.example`.
+- `local/secrets.toml` contains the migrated Tiingo keys (used by `get_realtime_quote` and on-demand `refresh=true`); reference material lives in `local/ref/`. All of `local/` is Git-ignored.
 - `.venv/` is generated on each machine and is ignored by Git.
 
 Install or update the server units:
@@ -38,20 +39,16 @@ The refresh script:
 - pulls the latest Git commit with `git pull --ff-only`
 - runs the installer if files outside `data/` changed, updating dependencies, local file migrations and systemd units before restarting `trenddeck.service`
 - shares `local/maintenance.lock` with manual deployment so the two jobs cannot change Git or data concurrently
-- calls `scripts/refresh-cache.py`
-- refreshes through `POST /api/watchlist/refresh`, which shares the same backend refresh path as the UI refresh button
-- stages `data/stock`, `data/trade/alerts.json`, `data/trade/alerts_snapshot.json`, `data/trade/watchlist.json`, and `data/trade/notes.json`
-- commits changed market-data, alert snapshot, alert-history, server watchlist, and symbol-note files as `Update market data YYYY-MM-DD`
+- runs `scripts/sync-market-massive.py --daily --sync-tickers-if-older-than 30 --evaluate-alerts` to incrementally sync full-US-market EOD bars, splits, monthly ticker metadata, and local watchlist alerts into `local/market/us_daily.sqlite` and `data/trade/alerts*.json`
+- runs `scripts/update-index-constituents.py --if-older-than-days 30` to refresh saved S&P 500 and Nasdaq-100 constituent lists monthly
+- stages `data/trade/alerts.json`, `data/trade/alerts_snapshot.json`, `data/trade/watchlist.json`, `data/trade/notes.json`, and `trenddeck/resources/universes` (no daily price CSVs are committed)
+- commits changed alert, watchlist, note, or constituent metadata as `Update daily alerts and market metadata YYYY-MM-DD`
 - pushes back to GitHub
 
-Manual refresh:
+Manual refresh & on-demand Tiingo fallback:
 
-Price refreshes replace each symbol's complete retained history with Tiingo's
-current adjusted OHLCV series. This also updates old prices and volumes after
-splits, dividends, and provider corrections; appending only new adjusted bars
-would mix adjustment bases. Existing dates are preserved, and an incomplete,
-empty, or unadjusted response does not overwrite the cache. Each symbol still
-uses one normal history request, but downloads the full retained range.
+- Scheduled and default EOD reads come from `local/market/us_daily.sqlite` (raw immutable Massive bars + causal split adjustment on read; does not overwrite history when splits occur).
+- Explicit on-demand refreshes (`get_symbol_report(refresh=true)` or web `拉新`) still query Tiingo and replace that symbol's local Git-ignored CSV history with Tiingo's current adjusted OHLCV series (preserving split/dividend consistency for that fallback cache).
 
 ```bash
 sudo systemctl start trenddeck-refresh.service
@@ -112,5 +109,5 @@ bash scripts/install-server-systemd.sh
 应用、导入、迁移和刷新脚本使用同一配置。相对路径相对于项目根目录解析。
 显式的进程环境变量优先于 `local/.env`；旧版本若设置过该变量，需要按新的目录含义检查路径。
 
-Git 自动提交只覆盖项目内的 `data/stock` 和选定的 `data/trade` 文件。
+Git 自动提交只覆盖项目内选定的 `data/trade` 文件与 `trenddeck/resources/universes`（不包含 `local/market/us_daily.sqlite` 或 `data/stock/*.csv`）。
 使用项目外的数据目录时，应单独安排数据备份。

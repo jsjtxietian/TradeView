@@ -15,42 +15,26 @@ Current runtime shape:
 
 - backend: `FastAPI`
 - frontend: static `HTML + JS + CSS`
-- market data: `Tiingo + local CSV cache`
+- primary EOD market data: `Massive (Polygon.io) Grouped Daily -> local SQLite (local/market/us_daily.sqlite)`
+- on-demand refresh & live quote fallback: `Tiingo` (`refresh=true` / web `拉新` -> Git-ignored `data/stock/*_3y_history.csv`; `get_realtime_quote` -> Consolidated/IEX)
 - charting: vendored `lightweight-charts` 5.0.0 (no CDN needed)
-- agent access: read-only Streamable HTTP MCP at `/mcp`; see [MCP setup and Hermes configuration](mcp.md)
+- agent access: Streamable HTTP MCP at `/mcp`; see [MCP setup and Hermes configuration](mcp.md)
 
 ## Data Source Strategy
 
-### Price Data
+### Primary EOD Store (Massive SQLite)
 
-Source of truth for price history is local cache under `data/stock/*_3y_history.csv`.
+The primary source of truth for daily US-equity OHLCV history is the Git-ignored SQLite database `local/market/us_daily.sqlite` (managed by `trenddeck/universe.py` and `scripts/sync-market-massive.py`):
 
-Behavior:
+- stores ~2 years of immutable raw unadjusted Grouped Daily bars (`include_otc=false`) for ~11,000+ US stocks, ADRs, and ETFs, plus stock splits (`/v3/reference/splits`) and reference ticker metadata (`/v3/reference/tickers`)
+- splits are applied causally up to the requested `as_of` cutoff date on read (note: split-adjusted price basis, excluding cash dividends / ETF distributions)
+- powers 1–99 cross-sectional US-market RS Rating, 3-layer market breadth (`allMarket` / `sp500` / `ndx100`), 21-ETF sector leadership, and `universe="market" | "sp500" | "ndx100"` setup scans (`universe="market"` scores the top 300 liquid CS/ADRC/non-leveraged ETFs by RS ≥ 70 for `base`, or top 300 by 20-day dollar volume for `pullback`, excluding buyout flatliners)
 
-- normal page load: read local cache only
-- user clicks `拉新`: allow network and do incremental update
-- updated data is merged back into cache CSV
+### On-Demand Fallback & Live Quotes (Tiingo)
 
-Why:
-
-- API limit is tight
-- page must still work offline
-- cached CSVs can be committed and shared
-
-### Incremental Refresh
-
-Incremental update logic lives in `trenddeck/market.py`.
-
-Rules:
-
-- if cache exists, refresh starts from `last_cached_date + 1 day`
-- incoming Tiingo rows are merged with cached rows
-- duplicates are deduplicated by `Date`, keeping newest row
-
-Result:
-
-- no full re-download on every refresh
-- offline display keeps working from latest local snapshot
+- normal reads (`refresh=false` / web page load) read local Massive SQLite first and fall back to local CSV under `data/stock/*_3y_history.csv` (Git-ignored) when a symbol is absent (e.g. OTC ADRs) or when SQLite is not initialized
+- explicit `refresh=true` (MCP `get_symbol_report` or web `拉新`) fetches adjusted daily history on demand from Tiingo into the local CSV cache (`trenddeck/market.py`)
+- `get_realtime_quote` always calls Tiingo Consolidated Equity Beta (falling back to IEX) and never writes local caches
 
 ## Symbol Normalization
 

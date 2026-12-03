@@ -38,7 +38,7 @@ VCP 标签现在要求至少两轮已确认回调，回调幅度逐次缩小，�
 
 损伤检查包括持续 lower highs/lower lows、失败反弹、连续暴跌、下行趋势及未修复的失败结构。已收复的单次下探与持续破坏分开；原始 High/Low、成交量及事件时间均保留。
 
-RS 返回相对 SPY 的63日及21日表现、相对强弱线距高点、同区间回撤和市场下跌日表现，不是 IBD 全市场 RS Rating。SPY 状态作为背景输出，目前不以弱市一刀切否决全部个股。缺失基准不给相对强弱分。
+RS 结合相对 SPY 的 63 日/21 日表现、相对强弱线距高点（`rs_new_high_before_price`）、同区间回撤与市场下跌日表现；当本地 Massive 全美股 SQLite 可用时，同时输出基于全美股流动池的 1–99 横截面 `rs_rating` 并参与相对强弱评分。SPY 状态作为背景输出，目前不以弱市一刀切否决全部个股。缺失基准不给相对强弱分。`universe="market"` 扫描从本地全美股库过滤普通股 `CS` / `ADRC` / 非杠杆 `ETF`（剔除并购死平盘）后，对 `base` 取 `RS >= 70` 的 RS 前 300 只打分，对 `pullback` 取近 20 日均成交额前 300 只观察。
 
 常见状态为 `insufficient_history`、`outside_stage2`、`no_base`、`developing`、`ready`、`breakout_unconfirmed`、`breakout_confirmed`、`above_pivot`、`extended`、`invalidated`、`damaged`。价格/成交量突破确认与基底目录的多日接受突破是不同口径，须结合各自日期理解。
 
