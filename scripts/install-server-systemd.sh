@@ -69,9 +69,9 @@ sudo tee /etc/systemd/system/trenddeck-refresh.timer >/dev/null <<'TIMER'
 Description=Run TrendDeck market-data refresh after US market close
 
 [Timer]
-OnCalendar=Tue..Sat *-*-* 07:00:00 Asia/Shanghai
+OnCalendar=Tue..Sat *-*-* 09:20:00 Asia/Shanghai
 Persistent=true
-RandomizedDelaySec=10m
+RandomizedDelaySec=2m
 
 [Install]
 WantedBy=timers.target

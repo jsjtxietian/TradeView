@@ -279,3 +279,38 @@ def test_leveraged_etf_detection_and_market_candidate_filtering(tmp_path: Path) 
     assert ratings["SOXL"]["rs_benchmark_member"] is False
     assert ratings["NVDA"]["rs_rating"] >= 66  # top among the 3 CS/ADRC equities (NVDA, ASML, MNA)
     assert 1 <= ratings["SMH"]["rs_rating"] <= 99
+
+
+def test_sync_default_end_date_and_empty_recent_session_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("sync_market_massive", Path("scripts/sync-market-massive.py"))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # Winter EST (UTC-5): 2026-12-04 07:00 CST = 2026-12-03 18:00 ET (< 20:15 ET) -> 2026-12-02
+    assert mod._default_end_date(pd.Timestamp("2026-12-04 07:00:00", tz="Asia/Shanghai")) == "2026-12-02"
+    # Winter EST: 2026-12-04 09:20 CST = 2026-12-03 20:20 ET (>= 20:15 ET) -> 2026-12-03
+    assert mod._default_end_date(pd.Timestamp("2026-12-04 09:20:00", tz="Asia/Shanghai")) == "2026-12-03"
+    # Summer EDT (UTC-4): 2026-07-07 09:20 CST = 2026-07-06 21:20 ET (>= 20:15 ET) -> 2026-07-06
+    assert mod._default_end_date(pd.Timestamp("2026-07-07 09:20:00", tz="Asia/Shanghai")) == "2026-07-06"
+    # Weekend: Saturday 2026-12-05 15:00 ET -> Friday 2026-12-04
+    assert mod._default_end_date(pd.Timestamp("2026-12-05 15:00:00", tz="America/New_York")) == "2026-12-04"
+
+    # Empty response for a freshly closed session must NOT be locked into sessions as bar_count=0.
+    db_path = tmp_path / "recent_empty.sqlite"
+    today_et = pd.Timestamp.now(tz="America/New_York").strftime("%Y-%m-%d")
+    monkeypatch.setattr(universe, "fetch_grouped_daily_from_massive", lambda day, key: [])
+    res = universe.sync_market_range(
+        today_et,
+        today_et,
+        api_key="dummy",
+        db_path=db_path,
+        delay_seconds=0.0,
+        sync_splits=False,
+    )
+    assert res["holidays_recorded"] == 0
+    assert universe.list_trading_sessions(db_path=db_path) == []
+    with universe._connect(db_path, read_only=True) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM sessions WHERE session_date = ?", (today_et,)).fetchone()[0] == 0

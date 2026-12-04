@@ -458,8 +458,11 @@ def save_grouped_daily(
     raw_rows: list[dict[str, Any]],
     *,
     db_path: Path | None = None,
+    record_empty: bool = True,
 ) -> int:
     rows = _clean_grouped_rows(session_date, raw_rows)
+    if not rows and not record_empty:
+        return 0
     fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with _connect(db_path) as conn:
         if rows:
@@ -656,6 +659,11 @@ def sync_market_range(
     fetched_sessions = 0
     holidays = 0
     bars_written = 0
+    # Only cache empty responses as holidays once the date is >1 day old in US/Eastern,
+    # so a slightly delayed Massive EOD publication is never permanently skipped.
+    holiday_cache_cutoff = (
+        pd.Timestamp.now(tz="America/New_York").normalize() - pd.Timedelta(days=1)
+    ).strftime("%Y-%m-%d")
 
     for day in pending:
         if max_requests is not None and requests_used >= max_requests:
@@ -669,14 +677,16 @@ def sync_market_range(
             progress=progress,
         )
         requests_used += 1
-        count = save_grouped_daily(day, raw, db_path=path)
+        allow_empty_record = day < holiday_cache_cutoff
+        count = save_grouped_daily(day, raw, db_path=path, record_empty=allow_empty_record)
         bars_written += count
         if count > 0:
             fetched_sessions += 1
-        else:
+        elif allow_empty_record:
             holidays += 1
         if progress:
-            progress(f"{day}: {count} bars saved (requests={requests_used})")
+            suffix = "" if (count > 0 or allow_empty_record) else " (not yet published; will retry)"
+            progress(f"{day}: {count} bars saved{suffix} (requests={requests_used})")
 
     splits_saved = 0
     if sync_splits and (max_requests is None or requests_used < max_requests):

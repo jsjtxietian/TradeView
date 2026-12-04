@@ -52,11 +52,23 @@ def _evaluate_watchlist_alerts_from_local() -> list[dict[str, object]]:
     return alerts.evaluate_watchlist_alerts(items)
 
 
-def _default_end_date() -> str:
-    # Grouped daily EOD becomes available after US market close; default to previous weekday in UTC.
-    today = pd.Timestamp.utcnow().tz_localize(None).normalize()
-    previous_bday = (today - pd.tseries.offsets.BDay(1)).strftime("%Y-%m-%d")
-    return previous_bday
+def _default_end_date(now: pd.Timestamp | None = None) -> str:
+    """Latest US session whose Massive grouped daily EOD should be available.
+
+    Massive publishes US equities grouped daily EOD at 20:15 America/New_York
+    (09:15 CST in winter / 08:15 CST in summer). Anchor the cutoff to the
+    US/Eastern clock so morning CST runs always request the session that just
+    closed rather than falling behind by one business day in UTC.
+    """
+    now_et = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz="UTC")
+    if now_et.tzinfo is None:
+        now_et = now_et.tz_localize("UTC")
+    now_et = now_et.tz_convert("America/New_York")
+    session = now_et.normalize()
+    cutoff = now_et.replace(hour=20, minute=15, second=0, microsecond=0)
+    if now_et.weekday() >= 5 or now_et < cutoff:
+        session -= pd.tseries.offsets.BDay(1)
+    return session.strftime("%Y-%m-%d")
 
 
 def main() -> int:

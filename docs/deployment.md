@@ -31,7 +31,7 @@ bash scripts/update-server.sh
 Scheduled refresh:
 
 - timer: `trenddeck-refresh.timer`
-- schedule: `Tue..Sat 07:00:00 Asia/Shanghai` (explicit Beijing time, with up to 10 minutes of randomized delay)
+- schedule: `Tue..Sat 09:20:00 Asia/Shanghai` (explicit Beijing time, with up to 2 minutes of randomized delay — safely after Massive's 20:15 America/New_York EOD publish in both winter EST 09:15 CST and summer EDT 08:15 CST)
 - script: `scripts/refresh-and-push.sh`
 
 The refresh script:
