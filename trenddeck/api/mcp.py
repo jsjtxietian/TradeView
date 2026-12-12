@@ -35,25 +35,30 @@ def create_mcp_server() -> FastMCP:
     server = FastMCP(
         "TrendDeck",
         instructions=(
-            "US-stock daily changes, market breadth, and causal setup reports powered by a "
+            "US-stock daily changes, market style/choppiness thermometer, and causal setup reports powered by a "
             "local Massive full-US-market SQLite store (with Tiingo fallback and live quotes). "
-            "Start with get_daily_changes for SPY/QQQ/IWM regimes & 25d distribution days, "
-            "3-layer marketBreadth (allMarket, sp500, ndx100), sectorLeadership ETFs, and "
-            "watchlist changes; follow next_offset to read the entire watchlist. "
-            "When asked to discover new leaders outside the watchlist, call "
-            "get_setup_rankings(universe='market') or universe='sp500'/'ndx100' (cached per "
-            "session for fast follow-ups; use actionable_only=true for ready/confirmed setups), "
-            "then call get_setup_report(symbol, include_chart=true) for geometry, rs_rating "
-            "(1-99 US-market percentile), exit_risk, and PNG chart — works for any US ticker "
-            "in the Massive store with zero Tiingo calls. "
+            "Start with get_daily_changes for SPY/QQQ/IWM regimes, expiring distribution days, stalling days, "
+            "FTD rally attempts, 3-layer marketBreadth + breakoutTraction (choppiness thermometer), sectorLeadership, "
+            "and marketEnvironment (trend, style, buyEnvironment, sellPosture, suggestedTactics); follow next_offset "
+            "to read the entire watchlist. "
+            "When asked to discover new leaders outside the watchlist, call get_setup_rankings(universe='market') "
+            "or universe='sp500'/'ndx100' with setup_type='base' (VCP/base breakouts — pair with your external "
+            "market-cap lookup for small/mid-cap breakouts), 'trend_pullback' (Stage 2 MA10/20/50 turn-up pullbacks — "
+            "pair with your external market-cap lookup for large-cap pullbacks), 'pullback' (deep >=15% repair bases — "
+            "classic large-cap correction recovery), or 'ipo' (20-252d IPO primary bases); use actionable_only=true "
+            "for ready/confirmed entries. "
+            "Then call get_setup_report(symbol, include_chart=true) for geometry, tactical_pivot (handle/3-C cheat), "
+            "base_stage, risk_in_atr, rs_rating (1-99), exit_risk (post-breakout violations, tennis ball vs egg, "
+            "key reversal, churning, early-stage exception), dual-lens guidance (breakout_buyable vs pullback_buyable "
+            "+ trend + sell_verdict), and PNG chart — works for any US ticker in the Massive store with zero Tiingo calls. "
             "Use get_symbol_report for detailed multi-window indicators, notes, holdings and "
             "paginated OHLCV (read-only by default; only set refresh=true when fresh Tiingo "
             "data is explicitly needed). "
-            "Use get_realtime_quote only for immediate intraday price questions (Tiingo). "
+            "Use get_realtime_quote only for immediate intraday price & projected EOD volume questions (Tiingo). "
             "Use add_watchlist_symbol/remove_watchlist_symbol to manage the user's interest "
             "watchlist; use get_watchlist to inspect groups and manual holdings. "
-            "Setup scores are heuristic, not win probabilities; inspect status, market_regime, "
-            "marketBreadth, and coverage. Always state as_of_session. No brokerage access, "
+            "Setup scores are heuristic, not win probabilities; inspect status, marketEnvironment, "
+            "guidance, exit_risk, and coverage. Always state as_of_session. No brokerage access, "
             "news, earnings calendar or fundamentals — search externally for earnings dates "
             "and catalysts before recommending entries. Returns are fractions; 0.05 means 5%."
         ),
@@ -94,21 +99,16 @@ def _register_read_tools(server: FastMCP) -> None:
         setup_type: str = "base",
         include_chart: bool = False,
     ) -> Annotated[CallToolResult, dict[str, Any]]:
-        """Return entry-quality score, actionable levels, Weinstein stage_context,
-        stateless exit_risk facts, Chinese reasons and Markdown scoring conditions.
-        Schema 2 is compact by default and includes name, asset_type, actionable, close,
-        pivot, distance_to_pivot, invalidation_level, risk_to_structure, pattern,
-        trend_phase, leadership, rs_rating, rs_new_high_before_price, market_regime,
-        stage_context and exit_risk for base setups.
-        include_details adds full diagnostics under details. Local store only (Massive
-        SQLite first, Tiingo CSV fallback); as_of is an inclusive YYYY-MM-DD cutoff.
-        The score evaluates entry conditions, not profit or an exit policy.
-        setup_type='pullback' observes the first repair base after a deep correction:
-        returns stages/evidence with score=null, separately from the default base score.
-        include_chart adds a native PNG image with OHLCV, moving averages, 50-day
-        volume MA, relative strength vs SPY (when available) and the same report's
-        base/confirmation/breakout markers. Default false; no chart files or URLs.
-        chart metadata stays in structuredContent; image bytes do not.
+        """Return entry-quality score, actionable levels, tactical_pivot (handle/cheat),
+        base_stage, risk_in_atr, Weinstein stage_context, stateless exit_risk (post-breakout
+        violations, tennis ball action, key reversal, churning, early-stage exception),
+        structured Chinese guidance (trend/buy/sell verdicts), reasons and Markdown conditions.
+        setup_type accepts: 'base' (default VCP/base), 'trend_pullback' (Stage 2 MA10/20/50
+        orderly pullback & turn-up), 'pullback' (deep >=15% correction repair base), or 'ipo'
+        (20-252 bar IPO primary base). Non-'base' modes return score=null with stage/actionable
+        evidence. include_details adds full diagnostics under details. include_chart adds a
+        native PNG image with OHLCV, MAs, 50-day volume MA, relative strength vs SPY, and base
+        markers. Local store only; as_of is an inclusive YYYY-MM-DD cutoff.
         """
         report = await anyio.to_thread.run_sync(
             partial(
@@ -142,22 +142,15 @@ def _register_read_tools(server: FastMCP) -> None:
         setup_type: str = "base",
     ) -> dict[str, Any]:
         """Rank current watchlist, universe='cache', universe='market' (top 300 liquid
-        CS/ADRC/non-leveraged ETFs from local Massive SQLite: RS >= 70 ranked by RS for
-        base, or top 300 by 20-day dollar volume for pullback; excludes buyout
-        flatliners), universe='sp500', or universe='ndx100' on a common cached SPY
-        session. Market/index scans compute 1-99 cross-sectional RS ratings across the
-        liquid US universe and are cached per session for fast pagination/filtering.
-        Explicit symbols override universe membership. Missing/stale/short histories are
-        reported in coverage. Historical membership is current, not point-in-time.
-        Schema 2 returns top-level market_regime, symbol/name/asset_type/rank/score/
-        status/actionable/pattern/rs_rating/rs_new_high_before_price/close/pivot/
-        invalidation_level/risk_to_structure/Chinese reasons plus shared Markdown
-        scoring conditions. include_details adds full per-item diagnostics under details.
-        actionable_only selects ready/confirmed breakouts with qualified prior-advance
-        leadership and structural risk.
-        No network, model inference, refresh or writes. Follow next_offset for more rows.
-        setup_type='pullback' orders by observation stage then symbol, not a quality
-        score. score is null; inspect actionable, rs_rating, pullback and reasons.
+        CS/ADRC/non-leveraged ETFs from local Massive SQLite), universe='sp500', or
+        universe='ndx100' on a common cached SPY session.
+        setup_type accepts 'base' (default, scored VCP/base breakouts), 'trend_pullback'
+        (Stage 2 MA10/20/50 orderly pullbacks ranked by turn-up status then RS), 'pullback'
+        (deep >=15% correction repair bases), or 'ipo' (20-252 session IPO primary bases).
+        Explicit symbols override universe membership.
+        Returns top-level market_regime, compact per-item fields (including entry_signal,
+        early_entry_actionable, base_stage for 'base'), Chinese reasons and shared Markdown
+        conditions. No network, refresh or writes. Follow next_offset.
         """
         return await anyio.to_thread.run_sync(
             partial(
@@ -192,9 +185,10 @@ def _register_read_tools(server: FastMCP) -> None:
         limit: Annotated[int, Field(ge=1, le=100)] = 30,
         offset: Annotated[int, Field(ge=0, le=10000)] = 0,
     ) -> dict[str, Any]:
-        """Current watchlist's daily changes, SPY/QQQ/IWM index regimes & 25-day
-        distribution day counts, 3-layer marketBreadth (allMarket, sp500, ndx100),
-        watchlist breadth, locally cached sector/theme ETF leadership vs SPY,
+        """Current watchlist's daily changes, SPY/QQQ/IWM index regimes, expiring 25-day
+        distribution days, stalling days, FTD rally attempts, 3-layer marketBreadth +
+        full-market breakoutTraction (choppiness thermometer), sectorLeadership ETFs vs SPY,
+        unified marketEnvironment (trend, style, buyEnvironment, sellPosture, suggestedTactics),
         1-99 US-market rsRating, and latest saved alerts per stock.
         Defaults to the latest cached SPY session and includes unchanged stocks.
         symbols filters the current watchlist; omitted, null or [] means the full watchlist.

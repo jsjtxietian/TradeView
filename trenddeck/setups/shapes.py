@@ -98,7 +98,10 @@ def _weekly(
     frame = pd.DataFrame(
         {"close": close, "high": high, "low": low, "volume": volume}, index=pd.DatetimeIndex(dates)
     )
-    weeks = frame.resample("W-FRI").agg({"close": "last", "high": "max", "low": "min", "volume": "sum"})
+    frame["ma50"] = frame["close"].rolling(50).mean()
+    weeks = frame.resample("W-FRI").agg(
+        {"close": "last", "high": "max", "low": "min", "volume": "sum", "ma50": "last"}
+    )
     # Friday labels after the cutoff are incomplete. With no exchange calendar,
     # even a Thursday holiday close waits until the next calendar week is known.
     weeks = weeks.loc[(weeks.index <= frame.index[-1]) & weeks.close.notna()]
@@ -108,12 +111,30 @@ def _weekly(
     if len(weeks) < 3:
         return {"available": False, "reason": "fewer_than_three_completed_weeks"}
     tail = weeks.tail(3)
+    close_range_3w = float(tail.close.max() / tail.close.min() - 1)
+    last_ma50 = tail["ma50"].iloc[-1]
+    last_close = float(tail["close"].iloc[-1])
+    last_week_above_ma50 = bool(pd.notna(last_ma50) and last_close > float(last_ma50))
+    # O'Neil 3 Weeks Tight (3WT): 3 consecutive weekly closes within ~1.5% in an uptrend above 10-week (50d) MA
+    three_weeks_tight = bool(close_range_3w <= 0.015 and last_week_above_ma50)
+    # Weekly up/down volume balance over last 6 completed weeks
+    up_down_vol_ratio: float | None = None
+    if len(weeks) >= 4:
+        w_tail = weeks.tail(min(7, len(weeks)))
+        w_ret = w_tail["close"].diff().iloc[1:]
+        w_vol = w_tail["volume"].iloc[1:]
+        up_v = float(w_vol[w_ret > 0].sum())
+        dn_v = float(w_vol[w_ret < 0].sum())
+        up_down_vol_ratio = round(up_v / dn_v, 2) if dn_v > 0 else None
     return {
         "available": True,
         "completed_week_count": len(weeks),
         "last_completed_week": weeks.index[-1].strftime("%Y-%m-%d"),
-        "close_range_3_weeks": float(tail.close.max() / tail.close.min() - 1),
+        "close_range_3_weeks": close_range_3w,
         "mean_week_range_3_weeks": float((1 - tail.low / tail.high).mean()),
+        "three_weeks_tight": three_weeks_tight,
+        "last_week_above_ma50": last_week_above_ma50 if pd.notna(last_ma50) else None,
+        "weekly_up_down_volume_ratio": up_down_vol_ratio,
         "weeks": [
             {
                 "week_ending": day.strftime("%Y-%m-%d"),

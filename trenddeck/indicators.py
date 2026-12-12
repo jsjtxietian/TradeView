@@ -47,7 +47,7 @@ class AnalysisContext:
 
 def add_indicators(frame: pd.DataFrame) -> pd.DataFrame:
     enriched = frame.copy()
-    for window in (20, 50, 150, 200):
+    for window in (10, 20, 50, 150, 200):
         enriched[f"MA{window}"] = enriched["Close"].rolling(window).mean()
     enriched["PctFrom52WLow"] = enriched["Close"] / enriched["Low"].rolling(252).min() - 1
     enriched["PctFrom52WHigh"] = 1 - enriched["Close"] / enriched["High"].rolling(252).max()
@@ -782,6 +782,19 @@ def evaluate_no_three_lower_lows(context: AnalysisContext) -> tuple[bool | None,
     rising_volume_steps = int((segment["Volume"].diff().iloc[1:] > 0).sum())
     volume_steps = max(len(segment) - 1, 1)
     volume_expanding = rising_volume_steps == volume_steps
+    last_bar = segment.iloc[-1]
+    last_range = float(last_bar["High"] - last_bar["Low"])
+    last_clv = float((last_bar["Close"] - last_bar["Low"]) / last_range) if last_range > 0 else 0.5
+    vol_ma50 = context.stock["Volume"].rolling(50, min_periods=20).mean().iloc[-1]
+    avg_run_vol = float(segment["Volume"].iloc[1:].mean())
+    quiet_volume = bool(require_values(vol_ma50, avg_run_vol) and vol_ma50 > 0 and avg_run_vol < vol_ma50 * 0.85)
+    supportive_close = bool(last_clv >= 0.6 and last_bar["Close"] >= segment["Close"].iloc[-2])
+    if quiet_volume and supportive_close and not volume_expanding:
+        detail = (
+            f"{segment['Date'].iloc[0].strftime('%Y-%m-%d')} -> {segment['Date'].iloc[-1].strftime('%Y-%m-%d')}"
+            f"\n连续 {longest_run} 天更低低点，但缩量且末日强收盘承接（CLV {last_clv:.0%}），暂不判为放量破位"
+        )
+        return True, detail
     severity = "量能逐日放大，风险更强" if volume_expanding else "量能未连续放大，仍需注意"
     detail = (
         f"{segment['Date'].iloc[0].strftime('%Y-%m-%d')} -> {segment['Date'].iloc[-1].strftime('%Y-%m-%d')}"
@@ -1182,9 +1195,41 @@ def find_weakness_signals(
     ]
 
 
+def find_key_reversal_or_churning(
+    context: AnalysisContext,
+    signal_days: int,
+) -> tuple[bool | None, str]:
+    if len(context.stock) < 55:
+        return None, "高位反转/滞涨检测至少需要 55 个交易日数据"
+    frame = context.stock.copy().reset_index(drop=True)
+    frame["PrevClose"] = frame["Close"].shift(1)
+    frame["VolMA50"] = frame["Volume"].shift(1).rolling(50).mean()
+    frame["High20"] = frame["High"].shift(1).rolling(20).max()
+    start = max(50, len(frame) - signal_days)
+    hits: list[str] = []
+    for idx in range(start, len(frame)):
+        row = frame.iloc[idx]
+        if not require_values(row["PrevClose"], row["VolMA50"], row["High20"]) or row["VolMA50"] <= 0:
+            continue
+        vr = float(row["Volume"] / row["VolMA50"])
+        ret = float(row["Close"] / row["PrevClose"] - 1)
+        rng = float(row["High"] - row["Low"])
+        clv = float((row["Close"] - row["Low"]) / rng) if rng > 0 else 0.5
+        near_high = bool(row["High"] >= row["High20"] * 0.995)
+        if near_high and vr >= 1.5 and ret < 0 and clv <= 0.30:
+            hits.append(f"{fmt_short_date(row['Date'])} 高位放量反转（{vr:.1f}x量，收于日内{clv:.0%}）")
+        elif near_high and vr >= 1.5 and -0.005 <= ret <= 0.012 and clv < 0.45:
+            hits.append(f"{fmt_short_date(row['Date'])} 高位放量滞涨/Churning（{vr:.1f}x量，涨幅{fmt_signed_pct(ret)}）")
+    if hits:
+        return False, "\n".join(hits[-2:])
+    return True, f"{SELL_LOOKBACK_WINDOWS.get(signal_days, f'近 {signal_days} 日')}未见高位巨量反转或放量滞涨"
+
+
 def build_sell_indicator_groups(
     context: AnalysisContext,
     signal_days: int,
+    *,
+    base_stage_maturity: str | None = None,
 ) -> list[dict[str, Any]]:
     def item(name: str, result: tuple[bool | None, str]) -> dict[str, Any]:
         return {"name": name, "passed": result[0], "detail": result[1]}
@@ -1206,14 +1251,28 @@ def build_sell_indicator_groups(
             "items": items,
         }
 
+    stage = approximate_stage_two_advance(context.stock)
+    early_exception = bool(base_stage_maturity == "early")
+    climax_res = find_recent_climax_advance(context)
+    density_res = find_accelerated_up_day_density(context)
+    if early_exception:
+        if climax_res[0] is False:
+            climax_res = (True, climax_res[1] + "\nEarly Stage Exception：早期基底强启动，优先持有观察而非急卖")
+        if density_res[0] is False:
+            density_res = (True, density_res[1] + "\nEarly Stage Exception：早期基底机构连续吸筹特征，优先持有")
+
     strength_items = [
         item(
             "Climax Top：近 1-3 周上涨至少 25%",
-            find_recent_climax_advance(context),
+            climax_res,
         ),
         item(
             "上涨日密度：出现高密度加速上涨",
-            find_accelerated_up_day_density(context),
+            density_res,
+        ),
+        item(
+            "高位放量反转 / 放量滞涨（Churning）",
+            find_key_reversal_or_churning(context, signal_days),
         ),
         *find_long_move_exhaustion_signs(context, signal_days),
     ]
@@ -1223,7 +1282,6 @@ def build_sell_indicator_groups(
         item("未出现连续 3-4 个更低低点", evaluate_no_three_lower_lows(context)),
         item("好收盘多于坏收盘", evaluate_good_closes(context)),
     ]
-    stage = approximate_stage_two_advance(context.stock)
     if stage is None:
         stage_summary = "Stage 2 近似区间样本不足"
     else:
@@ -1233,6 +1291,8 @@ def build_sell_indicator_groups(
         )
         if stage["fallback"]:
             stage_summary += " · 起点回退为近半年最低收盘"
+        if early_exception:
+            stage_summary += " · 早期周期豁免（Early Stage Exception）"
     return [
         group(
             "follow_through",

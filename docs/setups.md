@@ -156,6 +156,16 @@ python scripts/plot-setup-examples.py --latest --count 3 --output local/artifact
 
 ### 实际整理区间与稳定跟踪（2026-11-04）
 
+### Momentum Masters 量价行动与全市场风格升级（2026-12-12）
+
+对照《Momentum Masters》（Minervini / Ryan / Zanger / Ritchie II）及相关经典著作，新增并强化以下严格因果、价格尺度不变的量价与市场环境判断：
+
+- **突破后股价行动（`exit_risk` & `breakout`）**：区分缩量浅回踩（`normal_pivot_retest`）与放量破位（`failed_breakout_below_pivot`）；识别“低量突破、高量反杀（`low_vol_out_high_vol_in`）”、网球反弹（`tennis_ball_action`）、突破下蹲与反转收复（`squat_session` / `reversal_recovery_session`）、突破后 1–3 日机构补量确认（`multi_day_confirmed`）、高位放量关键反转（`key_reversal_bar`）、放量滞涨（`churning_day`）、陡峭趋势破 MA10、周五收盘破 10 周线（MA50），并按 `base_stage` 落实 **Early Stage Exception**（早期基底强启动倾向持有，后期基底高潮才报警）。
+- **买点与基底内部证据**：保留外层主 `pivot`，同时透出右侧次级枢轴 `tactical_pivot`（柄部 90–95% / 3-C Cheat / Low Cheat）与 `early_entry_actionable`；末端量能融入极致缩量真空日（`min_volume_ratio` / `dryup_days_below_50pct`）与内包日（`inside_days`）；增加 Serial Gapper（近 126 日多次大幅向下跳空）、全基底周期天量砸盘套牢区（`overhead_supply_shocks`）、V 型时间压缩（`time_compression_v_shape`）、向上楔形柄部（`wedging_handle`）、周线 3 Weeks Tight（`three_weeks_tight`）、`risk_in_atr` 噪音止损比及统一中文 `guidance`（趋势/买/卖/风险建议）。
+- **新增两大观察模式**：`setup_type="trend_pullback"`（Stage 2 强势股向 MA10/20/50 缩量有序回踩 3–15%，严格区分 `waiting_turn` 与 `turned_up` 不接飞刀）和 `setup_type="ipo"`（20–252 根日线次新股首基底，不强求 MA200）。
+- **单股双视角买卖建议（`guidance`）**：`get_setup_report` 在保持纯量价判断的同时，并列给出 **`breakout_buyable` / `breakout_summary`**（突破是否可买、枢轴/早买点、基底是否经历洗盘）与 **`pullback_buyable` / `pullback_status` / `pullback_summary`**（Stage 2 均线回踩是否已拐头可买，不接飞刀），以及 `sell_verdict` 卖出风控；由调用方（如 Hermes）结合外部实时市值/基本面决定该标的走突破路径还是回调路径。
+- **全市场风格与震荡绞肉市温度计（`get_daily_changes`）**：指数增补 O'Neil 派发日 5% 涨幅自动失效、滞涨日、反弹尝试日计数与跟进日（FTD）；利用全美股库单次遍历同步计算近两周高量突破股留存率（`marketBreadth.breakoutTraction`），综合输出 `marketEnvironment`（`trend` / `style` / `buyEnvironment` / `sellPosture` / `suggestedTactics`）；`get_realtime_quote` 补充美东常规时段线性量能外推 `intraday_context`。
+
 `details.right_side` 返回当前平台、形成时边界、当前测量及已接受的尝试。
 base 模式与评分使用同一个平台；pullback 模式仍仅作结构说明，保持无分数、MA200硬门槛。
 MCP 工具、参数、默认紧凑字段保持不变，附图继续使用 `include_chart=true`。

@@ -8,6 +8,7 @@ import re
 from datetime import date, datetime, timezone
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from trenddeck import market, storage
@@ -290,6 +291,115 @@ def count_distribution_days(frame: pd.DataFrame, window: int = 25) -> int | None
     return int(hits.iloc[1:].sum())
 
 
+def analyze_index_action(frame: pd.DataFrame, window: int = 25) -> dict[str, Any]:
+    """Causal O'Neil index diagnostics: expiring distribution days, stalling days, and FTD."""
+    n = len(frame)
+    if n < 2:
+        return {
+            "distributionDays25": None,
+            "activeDistributionDays25": None,
+            "stallingDays25": None,
+            "rallyAttemptDay": None,
+            "followThroughDay": None,
+            "ftdIntact": None,
+        }
+    c = frame["Close"].to_numpy(dtype=float)
+    h = frame["High"].to_numpy(dtype=float)
+    lo = frame["Low"].to_numpy(dtype=float)
+    v = frame["Volume"].to_numpy(dtype=float)
+    dates = frame["Date"].dt.strftime("%Y-%m-%d").to_numpy()
+
+    start = max(1, n - window)
+    raw_dist = 0
+    active_dist = 0
+    stalling = 0
+    for j in range(start, n):
+        if c[j - 1] <= 0:
+            continue
+        ret = float(c[j] / c[j - 1] - 1.0)
+        if ret <= -0.002 and v[j] > v[j - 1]:
+            raw_dist += 1
+            # O'Neil expiration rule: distribution day expires if index later rallies >= 5% from its close
+            future_max = float(np.max(c[j + 1 :])) if j + 1 < n else c[j]
+            if future_max < c[j] * 1.05:
+                active_dist += 1
+        elif j >= 20:
+            vol_avg20 = float(np.mean(v[j - 20 : j]))
+            high20 = float(np.max(h[j - 20 : j]))
+            clv = float((c[j] - lo[j]) / max(h[j] - lo[j], 1e-8))
+            if (
+                h[j] >= high20 * 0.995
+                and 0.0 <= ret <= 0.004
+                and clv < 0.40
+                and v[j] >= v[j - 1] * 1.05
+                and vol_avg20 > 0
+                and v[j] >= vol_avg20
+            ):
+                stalling += 1
+
+    # Rally Attempt & Follow-Through Day (FTD) after a >= 5% correction from 63d high
+    rally_day: int | None = None
+    ftd_info: dict[str, Any] | None = None
+    ftd_intact: bool | None = None
+    if n >= 30:
+        lb_start = max(0, n - 63)
+        peak_i = lb_start + int(np.argmax(h[lb_start:n]))
+        peak_val = float(h[peak_i])
+        trough_i = peak_i + int(np.argmin(lo[peak_i:n]))
+        trough_val = float(lo[trough_i])
+        corr_depth = 1.0 - trough_val / peak_val if peak_val > 0 else 0.0
+        if corr_depth >= 0.05 and n - 1 - trough_i <= 35:
+            # Find Day 1 of rally attempt after trough (up close or strong upper-half reversal close >= 0.60 on trough day)
+            trough_clv = float((c[trough_i] - lo[trough_i]) / max(h[trough_i] - lo[trough_i], 1e-8))
+            day1_i = trough_i if trough_clv >= 0.60 else None
+            for j in range(trough_i + 1, n):
+                if lo[j] < trough_val:
+                    trough_val = float(lo[j])
+                    day1_i = None
+                    ftd_info = None
+                    continue
+                if day1_i is None:
+                    j_clv = float((c[j] - lo[j]) / max(h[j] - lo[j], 1e-8))
+                    if c[j] > c[j - 1] or j_clv >= 0.55:
+                        day1_i = j
+            if day1_i is not None:
+                rally_day = (n - 1) - day1_i + 1
+                # Scan Day 4..10 (or Day 3 strong multi-day) for FTD
+                for j in range(day1_i + 2, min(n, day1_i + 12)):
+                    attempt_num = j - day1_i + 1
+                    ret = float(c[j] / c[j - 1] - 1.0) if c[j - 1] > 0 else 0.0
+                    vol_up = bool(v[j] > v[j - 1])
+                    vol_ma50 = float(np.mean(v[max(0, j - 50) : j])) if j >= 20 else 0.0
+                    vol_ratio = round(float(v[j] / vol_ma50), 2) if vol_ma50 > 0 else None
+                    is_ftd = False
+                    if attempt_num >= 4 and ret >= 0.0125 and vol_up:
+                        is_ftd = True
+                    elif attempt_num == 3 and j >= 2:
+                        r1 = float(c[day1_i] / c[day1_i - 1] - 1.0) if day1_i > 0 else 0.0
+                        r2 = float(c[day1_i + 1] / c[day1_i] - 1.0)
+                        if r1 >= 0.015 and r2 >= 0.015 and ret >= 0.015 and vol_up:
+                            is_ftd = True
+                    if is_ftd:
+                        ftd_info = {
+                            "date": str(dates[j]),
+                            "attemptDay": attempt_num,
+                            "returnPct": round(ret, 4),
+                            "volumeRatio50": vol_ratio,
+                        }
+                        break
+                if ftd_info is not None:
+                    ftd_intact = bool(float(np.min(lo[day1_i:n])) >= trough_val)
+
+    return {
+        "distributionDays25": raw_dist,
+        "activeDistributionDays25": active_dist,
+        "stallingDays25": stalling,
+        "rallyAttemptDay": rally_day,
+        "followThroughDay": ftd_info,
+        "ftdIntact": ftd_intact,
+    }
+
+
 def benchmark_market_regime(frame: pd.DataFrame) -> str:
     if len(frame) < 200:
         return "unknown"
@@ -311,6 +421,8 @@ def build_indices_snapshot(session_date: str) -> list[dict[str, Any]]:
         latest_close = float(c[-1])
         daily_chg = float(c[-1] / c[-2] - 1) if len(c) >= 2 and c[-2] > 0 else None
         five_chg = float(c[-1] / c[-6] - 1) if len(c) >= 6 and c[-6] > 0 else None
+        ret21 = float(c[-1] / c[-22] - 1) if len(c) >= 22 and c[-22] > 0 else None
+        action = analyze_index_action(frame, 25)
         snapshots.append(
             {
                 "symbol": symbol,
@@ -318,14 +430,185 @@ def build_indices_snapshot(session_date: str) -> list[dict[str, Any]]:
                 "latestClose": round(latest_close, 4),
                 "dailyChangePct": None if daily_chg is None else round(daily_chg, 4),
                 "fiveDayChangePct": None if five_chg is None else round(five_chg, 4),
+                "return21Pct": None if ret21 is None else round(ret21, 4),
                 "aboveMA20": bool(len(c) >= 20 and latest_close > c[-20:].mean()),
                 "aboveMA50": bool(len(c) >= 50 and latest_close > c[-50:].mean()),
                 "aboveMA200": bool(len(c) >= 200 and latest_close > c[-200:].mean()),
                 "regime": benchmark_market_regime(frame),
-                "distributionDays25": count_distribution_days(frame, 25),
+                **action,
             }
         )
     return snapshots
+
+
+def build_market_environment(
+    market_summary: dict[str, Any],
+    indices: list[dict[str, Any]],
+    market_breadth: dict[str, Any] | None,
+    watchlist_breadth: dict[str, Any],
+    sector_leadership: dict[str, Any],
+) -> dict[str, Any]:
+    """Synthesize full-market trend, style, choppiness/traction, and buy/sell posture."""
+    idx_map = {item["symbol"]: item for item in indices}
+    spy = idx_map.get("SPY") or {}
+    qqq = idx_map.get("QQQ") or {}
+    iwm = idx_map.get("IWM") or {}
+
+    spy_regime = spy.get("regime") or market_summary.get("regime") or "unknown"
+    spy_dist = spy.get("activeDistributionDays25")
+    if spy_dist is None:
+        spy_dist = market_summary.get("distributionDays25")
+    spy_stalling = spy.get("stallingDays25") or 0
+    spy_above_ma50 = bool(spy.get("aboveMA50", spy_regime == "uptrend"))
+    spy_above_ma200 = bool(spy.get("aboveMA200", spy_regime == "uptrend"))
+    any_ftd_intact = any(item.get("followThroughDay") and item.get("ftdIntact") for item in indices)
+
+    all_m = (market_breadth or {}).get("allMarket") or {}
+    sp500_b = (market_breadth or {}).get("sp500") or {}
+    traction = (market_breadth or {}).get("breakoutTraction") or {}
+    all_ma50_pct = all_m.get("aboveMA50Pct")
+    sp500_ma50_pct = sp500_b.get("aboveMA50Pct")
+    ma50_delta = all_m.get("aboveMA50Delta5d")
+    net_new_highs = all_m.get("netNewHighs")
+    traction_regime = traction.get("regime", "insufficient_sample")
+    hold_rate = traction.get("holdAboveBreakoutLowPct")
+    fresh_breakouts = traction.get("freshBreakouts3d")
+
+    # 1. Trend & Choppiness classification
+    heavy_dist = (spy_dist is not None and spy_dist >= 5) or ((spy_dist or 0) + spy_stalling >= 6)
+    weak_breadth = all_ma50_pct is not None and all_ma50_pct < 0.40
+    choppy_breakouts = traction_regime == "failing_choppy"
+
+    if spy_regime == "uptrend" and not heavy_dist and not weak_breadth and not choppy_breakouts:
+        trend = "confirmed_uptrend"
+        trend_cn = "明确上升趋势：指数位于均线多头排列上方，派发压力可控，突破与宽度配合良好。"
+    elif spy_regime == "uptrend" and (choppy_breakouts or weak_breadth):
+        trend = "choppy_range"
+        trend_cn = (
+            "震荡分化/绞肉市特征：虽然标普指数维持上升结构，但全市场宽度偏弱或近两周突破股留存率偏低，"
+            "追高突破容易反复止损（《Momentum Masters》反复警示的 Whipsaw 环境）。"
+        )
+    elif spy_regime == "uptrend" and heavy_dist:
+        trend = "uptrend_under_pressure"
+        trend_cn = f"上升趋势承压：SPY 近 25 日有效派发日 {spy_dist} 天（滞涨 {spy_stalling} 天），机构高位派发迹象升温。"
+    elif any_ftd_intact:
+        trend = "rally_attempt_ftd"
+        trend_cn = "调整后已出现大盘跟进日（FTD）且尚未跌破低点，处于新上升周期试探窗口。"
+    elif not spy_above_ma50 and not spy_above_ma200:
+        trend = "correction_downtrend"
+        trend_cn = "空头/深度调整环境：主要指数失守 MA50 与 MA200，多数突破失败率高，应以防守和现金为主。"
+    else:
+        trend = "choppy_range"
+        trend_cn = "震荡整理或弱势修复期：指数均线交织、趋势尚未明朗，保持耐心与轻仓。"
+
+    # 2. Style classification (Mega-cap growth vs Small-cap risk-on vs Broad bull vs Rotational/Defensive)
+    qqq_vs_spy = (
+        round(qqq["return21Pct"] - spy["return21Pct"], 4)
+        if qqq.get("return21Pct") is not None and spy.get("return21Pct") is not None
+        else None
+    )
+    iwm_vs_spy = (
+        round(iwm["return21Pct"] - spy["return21Pct"], 4)
+        if iwm.get("return21Pct") is not None and spy.get("return21Pct") is not None
+        else None
+    )
+    breadth_spread = (
+        round(sp500_ma50_pct - all_ma50_pct, 4)
+        if sp500_ma50_pct is not None and all_ma50_pct is not None
+        else None
+    )
+    top_sectors = [f"{s['label']}({s['symbol']})" for s in sector_leadership.get("leaders", [])[:3]]
+
+    if trend == "correction_downtrend":
+        style = "defensive_risk_off"
+        style_cn = "防御避险风格：资金撤离风险资产，优先现金观望，仅跟踪抗跌且逆势构筑基底的极少数领涨股。"
+    elif choppy_breakouts:
+        style = "rotational_choppy"
+        style_cn = "轮动震荡风格：热点切换快、突破缺乏持续性，更适合高胜率强势股缩量回踩支撑（trend_pullback）而非追突破。"
+    elif iwm_vs_spy is not None and iwm_vs_spy >= 0.02 and (all_ma50_pct is None or all_ma50_pct >= 0.55):
+        style = "small_cap_risk_on"
+        style_cn = "中小盘风险偏好扩散风格：罗素2000显著跑赢标普且市场宽度健康，成长股与次新股弹性大。"
+    elif (qqq_vs_spy is not None and qqq_vs_spy >= 0.015) or (breadth_spread is not None and breadth_spread >= 0.12):
+        style = "mega_cap_growth_led"
+        style_cn = "大盘科技/权重领涨风格：纳指100或大盘股宽度明显强于全市场中小盘，选股应紧扣高 RS 领涨主线，避开弱势边缘股。"
+    elif trend == "confirmed_uptrend" and (all_ma50_pct is None or all_ma50_pct >= 0.55):
+        style = "broad_bull_breakout"
+        style_cn = "广谱牛市突破风格：指数、宽度与全市场突破留存率共振，是执行 VCP/基底突破和加仓赢家的黄金环境。"
+    else:
+        style = "rotational_choppy"
+        style_cn = "结构轮动风格：局部行业有赚钱效应但全市场一致性一般，需精挑领涨行业内的头部标的。"
+
+    # 3. Buy & Sell environment guidance (pure price-volume tactics; Hermes combines with real market cap)
+    if trend == "confirmed_uptrend" and traction_regime != "mixed":
+        buy_env = "favorable_breakouts"
+        buy_cn = "适合买入：突破环境顺畅（中小盘龙头优先看靠近新高的 VCP/基底突破与次新股首基底，大盘龙头优先看回踩支撑拐头或洗盘后早买点）。"
+        sell_posture = "hold_leaders_normal_stops"
+        sell_cn = "持仓管理：盈利领涨股正常持有（尊重 MA20/MA50 与网球反弹），仅对后期高潮放量滞涨/反转标的逢强减仓。"
+        tactics = [
+            "突破可买扫描：`setup_type='base'`（VCP/基底突破）与 `setup_type='ipo'`（次新股首基底），适合结合外部市值筛选中小市值高 RS 龙头。",
+            "回调可买扫描：`setup_type='trend_pullback'`（Stage 2 缩量回踩 MA10/20/50 拐头），适合结合外部市值筛选大市值领涨股。",
+            "早期基底（Stage 1-2）强启动适用 Early Stage Exception，盈利后可用卖出一半 + 保本止损（Free Roll）放大收益。",
+        ]
+    elif trend in {"confirmed_uptrend", "uptrend_under_pressure", "choppy_range"} and spy_above_ma50:
+        buy_env = "selective_pullbacks"
+        buy_cn = "精选买入（控仓）：市场承压或突破易反复，优先选择回调拐头买点（trend_pullback / pullback）与紧缩右侧早买点，追突破需严控仓位且不追高超过枢轴 3–5%。"
+        sell_posture = "tighten_stops_trim_extended"
+        sell_cn = "偏谨慎卖点管理：优先砍掉亏损和滞涨弱股，对大幅延伸或出现放量反转/滞涨的盈利股逢强分批止盈，收紧移动保护线。"
+        tactics = [
+            "回调优先：重点扫 `setup_type='trend_pullback'`（缩量回踩均线拐头）与 `setup_type='pullback'`（深调第一修复基底），尤其契合大市值龙头。",
+            "突破精选试单：`setup_type='base'` 只做最紧缩、极致缩量日清晰的头部标的（Pilot Buy），盈利跟进后再加码。",
+            "重点检查个股 exit_risk 中的低量突破高量反杀、Churning 与 Key Reversal 信号，严守结构止损。",
+        ]
+    elif trend == "rally_attempt_ftd":
+        buy_env = "pilot_buys_only"
+        buy_cn = "轻仓试探（Pilot Buys）：大盘刚现 FTD 信号，深调后第一修复基底（pullback）与率先 RS 新高的首批突破股可轻仓试探，等待第二波领涨扩散再加码。"
+        sell_posture = "tighten_stops_trim_extended"
+        sell_cn = "严守初始止损：FTD 仍有失败概率，若试探仓位未能迅速脱离成本区或大盘跌破反弹低点，果断收缩仓位。"
+        tactics = [
+            "深调修复回调：用 `setup_type='pullback'` 寻找深调后率先站稳 MA200 的第一修复基底（契合大市值领涨股反转）。",
+            "首批领涨突破：用 `setup_type='base'` 跟踪 `rs_new_high_before_price=true` 的首批紧缩基底轻仓试探。",
+        ]
+    else:
+        buy_env = "defensive_cash"
+        buy_cn = "不适合大举买入：大盘处于弱势/调整阶段，以现金防守为主；仅提前跟踪深调企稳候选（pullback）及极少数逆势站上 MA50/200 的高 RS 标的。"
+        sell_posture = "defensive_raise_cash"
+        sell_cn = "防守减仓：遵循从弱到强次序清理亏损股与边缘盈利股，对破位 MA50 放量标的果断离场，保住本金等待下一轮周期。"
+        tactics = [
+            "管住手避免接飞刀，每天跟踪 `netNewHighs`、`aboveMA50Delta5d` 与大盘 FTD 出现时机。",
+            "提前备选：用 `setup_type='pullback'` 跟踪深调修复候选，用 `setup_type='base'` 收集逆势抗跌领涨股。",
+        ]
+
+    if top_sectors:
+        style_cn += f" 当前领涨主线：{', '.join(top_sectors)}。"
+
+    return {
+        "trend": trend,
+        "trendSummaryCn": trend_cn,
+        "style": style,
+        "styleSummaryCn": style_cn,
+        "buyEnvironment": buy_env,
+        "buySummaryCn": buy_cn,
+        "sellPosture": sell_posture,
+        "sellSummaryCn": sell_cn,
+        "suggestedTactics": tactics,
+        "metrics": {
+            "spyRegime": spy_regime,
+            "spyActiveDistributionDays25": spy_dist,
+            "spyStallingDays25": spy_stalling,
+            "anyFtdIntact": any_ftd_intact,
+            "qqqVsSpy21d": qqq_vs_spy,
+            "iwmVsSpy21d": iwm_vs_spy,
+            "sp500MinusAllMarketMA50": breadth_spread,
+            "allMarketAboveMA50Pct": all_ma50_pct,
+            "allMarketAboveMA50Delta5d": ma50_delta,
+            "allMarketNetNewHighs": net_new_highs,
+            "breakoutTractionRegime": traction_regime,
+            "breakoutHoldRate": hold_rate,
+            "freshBreakouts3d": fresh_breakouts,
+            "watchlistAboveMA50Pct": watchlist_breadth.get("aboveMA50Pct"),
+            "leadingSectors": top_sectors,
+        },
+    }
 
 
 def build_sector_leadership(benchmark: pd.DataFrame, session_date: str) -> dict[str, Any]:
@@ -499,7 +782,7 @@ def get_daily_changes(
     market_summary = compact_summary(DEFAULT_BENCHMARK, benchmark, benchmark)
     market_summary.pop("checks")
     market_summary["regime"] = benchmark_market_regime(benchmark)
-    market_summary["distributionDays25"] = count_distribution_days(benchmark, 25)
+    market_summary.update(analyze_index_action(benchmark, 25))
     breadth = {
         "available": available,
         "aboveMA50Count": above_ma50_count,
@@ -509,6 +792,16 @@ def get_daily_changes(
         "sixMonthHighCount": six_month_high_count,
         "sixMonthLowCount": six_month_low_count,
     }
+    indices_snapshot = build_indices_snapshot(session_date)
+    market_breadth_snapshot = market_universe.get_cached_market_breadth(session_date)
+    sector_leadership_snapshot = build_sector_leadership(benchmark, session_date)
+    market_environment = build_market_environment(
+        market_summary,
+        indices_snapshot,
+        market_breadth_snapshot,
+        breadth,
+        sector_leadership_snapshot,
+    )
     return {
         **metadata(),
         "as_of_session": session_date,
@@ -516,10 +809,11 @@ def get_daily_changes(
         "latest_reference_session": latest_reference,
         "snapshot_id": fingerprint,
         "market": market_summary,
-        "indices": build_indices_snapshot(session_date),
+        "indices": indices_snapshot,
         "breadth": breadth,
-        "marketBreadth": market_universe.get_cached_market_breadth(session_date),
-        "sectorLeadership": build_sector_leadership(benchmark, session_date),
+        "marketBreadth": market_breadth_snapshot,
+        "sectorLeadership": sector_leadership_snapshot,
+        "marketEnvironment": market_environment,
         "coverage": {
             "requested": len(universe),
             "available": available,
@@ -662,6 +956,48 @@ def get_realtime_quote(symbol: str) -> dict[str, Any]:
 
     feed = str(quote.get("_feed") or "iex")
     consolidated = feed == "consolidated"
+
+    # Intraday volume extrapolation (Momentum Masters S4-13: Minervini / Zanger ZVR / Ritchie II)
+    intraday_context: dict[str, Any] = {
+        "session_elapsed_pct": None,
+        "avg_volume_50d": None,
+        "projected_eod_volume": None,
+        "projected_volume_ratio_ma50": None,
+        "note": "Extrapolates provider-session volume linearly over US regular hours (09:30-16:00 ET); feed volume may differ from official consolidated tape.",
+    }
+    vol_val = number("volume")
+    if age_basis_timestamp and vol_val is not None and vol_val > 0:
+        try:
+            from zoneinfo import ZoneInfo
+
+            parsed_ts = datetime.fromisoformat(age_basis_timestamp.replace("Z", "+00:00"))
+            if parsed_ts.tzinfo is None:
+                parsed_ts = parsed_ts.replace(tzinfo=timezone.utc)
+            et_ts = parsed_ts.astimezone(ZoneInfo("America/New_York"))
+            minutes_since_open = (et_ts.hour * 60 + et_ts.minute) - (9 * 60 + 30)
+            if 5 <= minutes_since_open <= 390:
+                elapsed_pct = min(1.0, max(5.0 / 390.0, minutes_since_open / 390.0))
+                intraday_context["session_elapsed_pct"] = round(elapsed_pct, 4)
+                projected_vol = float(vol_val / elapsed_pct)
+                intraday_context["projected_eod_volume"] = round(projected_vol, 0)
+            elif minutes_since_open > 390:
+                intraday_context["session_elapsed_pct"] = 1.0
+                intraday_context["projected_eod_volume"] = round(float(vol_val), 0)
+        except Exception:
+            pass
+    try:
+        hist = read_history(symbol)
+        if len(hist) >= 50:
+            avg50 = float(hist["Volume"].tail(50).mean())
+            if avg50 > 0:
+                intraday_context["avg_volume_50d"] = round(avg50, 0)
+                if intraday_context["projected_eod_volume"] is not None:
+                    intraday_context["projected_volume_ratio_ma50"] = round(
+                        float(intraday_context["projected_eod_volume"]) / avg50, 2
+                    )
+    except Exception:
+        pass
+
     return {
         "schema_version": 1,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -679,12 +1015,13 @@ def get_realtime_quote(symbol: str) -> dict[str, Any]:
         "high": number("high"),
         "low": number("low"),
         "mid": number("mid") if not consolidated else None,
-        "volume": number("volume"),
+        "volume": vol_val,
         "volume_scope": (
             "consolidated_current_provider_session; not guaranteed full-day volume"
             if consolidated
             else "IEX intraday; may become official all-market volume after close"
         ),
+        "intraday_context": intraday_context,
         "bid_price": number("bidPrice") if not consolidated else None,
         "bid_size": number("bidSize") if not consolidated else None,
         "ask_price": number("askPrice") if not consolidated else None,

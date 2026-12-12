@@ -37,6 +37,25 @@ def chart_base(detail, setup_type):
             "breakout_session": b["breakout_session"],
             "invalidated_session": b["invalidated_session"],
         }
+    if setup_type == "trend_pullback":
+        return None
+    if setup_type == "ipo":
+        ipo_b = detail.get("ipo_base")
+        if not ipo_b or detail.get("pivot") is None:
+            return None
+        return {
+            "base_id": f"ipo:{ipo_b['peak_session']}",
+            "ordinal": 1,
+            "start_session": ipo_b["peak_session"],
+            "known_session": detail["as_of_session"],
+            "range_known_session": detail["as_of_session"],
+            "upper": detail["pivot"],
+            "lower": ipo_b["base_low"],
+            "threshold": detail["pivot"],
+            "threshold_basis": "ipo_pivot",
+            "breakout_session": detail["as_of_session"] if detail.get("status") == "breakout_confirmed" else None,
+            "invalidated_session": None,
+        }
     g = detail.get("geometry", {})
     if not g.get("base_id"):
         return None

@@ -311,6 +311,7 @@ def analyze_frames(
             50: history["MA50"].to_numpy(dtype=float),
         },
         len(history) - 1,
+        dates=history["Date"].to_numpy(),
     )
     result = {
         **summary_fields,

@@ -45,6 +45,10 @@ WARNING_TEXT = {
     "repeated_unrepaired_selloffs": "近期多次大幅下跌，价格仍未完成修复。",
     "falling_intermediate_trend": "短中期趋势仍在下行，长期均线的上行不足以抵消近期走弱。",
     "failed_frozen_pivot": "此前基底突破后跌破已冻结的整体支撑，当前仍存在相关结构损伤。",
+    "serial_gapper_risk": "近半年存在多次大幅向下跳空（Serial Gapper），隔夜跳空风险偏高，需严控仓位。",
+    "overhead_supply_shock_in_base": "当前基底周期内曾出现巨量砸盘或长上影反转且尚未收复，上方存在较重套牢供给。",
+    "v_shaped_time_compression": "深度回调后呈 V 型快速拉回顶部且右侧消化不足（Time Compression），直接追破易受阻。",
+    "wedging_handle_caution": "右侧小平台呈向上楔形漂移且伴有放量滞压，筹码清洗不够充分。",
 }
 
 STATUS_TEXT = {
@@ -146,6 +150,39 @@ def score_reasons(report: dict[str, Any], model: SetupModel) -> list[str]:
         add("近期出现多次放量弱收盘下跌，评分已扣除相应分数。")
     if report.get("relative_context", {}).get("rs_new_high_before_price"):
         add("相对 SPY 强弱线已先于股价创新高，显示相对大盘率先走强。")
+    breakout = report.get("breakout") or {}
+    if breakout.get("multi_day_confirmed"):
+        add("突破后 1–3 日内获得机构补量跟进确认，量价配合有效。")
+    elif breakout.get("consecutive_high_vol_up_days", 0) >= 2:
+        add(f"连续 {breakout['consecutive_high_vol_up_days']} 日放量推升，呈现机构持续吸筹特征。")
+    if breakout.get("reversal_recovery_session") == report.get("as_of_session"):
+        add("突破下蹲（Squat）后迅速完成反转收复（Reversal Recovery），属于强势化解抛压信号。")
+    elif breakout.get("squat_session") and not breakout.get("reversal_recovery_session"):
+        add(f"右侧平台曾于 {breakout['squat_session']} 出现突破下蹲（Squat），观察能否在守住支撑前提下完成反转收复。")
+    if report.get("early_entry_actionable") and report.get("tactical_pivot"):
+        kind_cn = {
+            "handle_pivot": "柄部枢轴（90–95% 区间）",
+            "cheat_pivot": "3-C Cheat 早买点",
+            "low_cheat_pivot": "Low Cheat 低位早买点",
+        }.get(report.get("tactical_pivot_kind", ""), "右侧次级枢轴")
+        add(f"右侧{kind_cn}位于 {report['tactical_pivot']:.2f}，已具备提前试单/早买观察条件。")
+    if geometry.get("dryup_days_below_50pct", 0) >= 1:
+        add(f"末端整理出现 {geometry['dryup_days_below_50pct']} 天低于前期均量 50% 的极致缩量日（卖压真空特征）。")
+    if (report.get("shape_context") or {}).get("weekly_tightness", {}).get("three_weeks_tight"):
+        add("周线呈现 3 Weeks Tight（连续三周收盘极度收紧），属强势机构锁筹特征。")
+    if (report.get("invalidation") or {}).get("pivot_reset_watching"):
+        add("末端小平台失守但外层大基底底边仍完整，进入枢轴失败重置（Pivot-Failure Reset）观察。")
+    exit_risk = report.get("exit_risk") or {}
+    if exit_risk.get("early_stage_power_move"):
+        add("早期基底强势加速（Early Stage Exception），短期急涨偏向机构抢筹而非见顶，宜倾向持有。")
+    elif exit_risk.get("tennis_ball_action"):
+        add("突破后缩量轻回踩并迅速弹回新高（Tennis Ball Action），属于领涨股健康走势。")
+    if exit_risk.get("low_vol_out_high_vol_in"):
+        add("警惕：突破量能偏弱但随后放量反杀回落（Low Volume Out, High Volume In），属典型违规信号。")
+    if exit_risk.get("key_reversal_bar"):
+        add("警惕：近期高位出现放量关键反转日（Key Reversal Bar），留意资金高位派发。")
+    if exit_risk.get("churning_day"):
+        add("警惕：高位出现放量滞涨（Churning），量能放大但收盘推进乏力。")
     add(_shape_reason(report) or "")
     components = report.get("components", {})
     supportive = {
@@ -274,3 +311,183 @@ def conditions_markdown(model: SetupModel) -> str:
         )
     lines.extend(["", "只使用截至观察日的 OHLCV；不按证券是否为 ETF 排除。未来走势仅用于独立验证。"])
     return "\n".join(lines)
+
+
+def build_stock_guidance(
+    result: dict[str, Any],
+    stage_context: dict[str, Any] | None = None,
+    trend_pullback: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Synthesize pure price-volume guidance: trend, breakout buyability, pullback buyability, sell risk."""
+    status = str(result.get("status", "unknown"))
+    if status == "insufficient_history":
+        return {
+            "trend": "历史不足（< 253 根日线），若为近期次新股可改用 setup_type='ipo' 评估首基底。",
+            "breakout_buyable": False,
+            "breakout_summary": "数据不足，暂不做标准 Stage 2 突破买点判断。",
+            "pullback_buyable": False,
+            "pullback_status": "insufficient_history",
+            "pullback_summary": "数据不足，暂不做回调买点判断。",
+            "buy_verdict": "not_ready",
+            "buy_summary": "数据不足，暂不做标准 Stage 2 买点判断。",
+            "sell_verdict": "unknown",
+            "sell_summary": "缺少完整均线历史，暂无法给出标准持仓卖点评估。",
+            "risk_notes": [],
+        }
+
+    trend_phase = result.get("trend_phase", "unconfirmed")
+    w_stage = (stage_context or {}).get("stage", "unknown")
+    base_stage = ((result.get("base_context") or {}).get("stage") or {}).get("maturity", "unknown")
+    rs_rating = result.get("market_rs_rating")
+    rs_text = f"RS {rs_rating}/99" if rs_rating is not None else "RS 待全市场库补充"
+
+    if trend_phase == "stage2":
+        trend_cn = f"明确 Stage 2 上升趋势（Weinstein={w_stage}，基底周期={base_stage}，{rs_text}）。"
+    elif trend_phase == "repairing":
+        trend_cn = f"早期趋势修复中（站上 MA20/50/200 且短中期向上，基底周期={base_stage}，{rs_text}）。"
+    else:
+        trend_cn = f"未处于健康上升趋势（Weinstein={w_stage}，{rs_text}），整体偏弱或处于筑底/下跌阶段。"
+
+    # 1. Breakout lens (突破可买吗)
+    actionable = bool(result.get("actionable"))
+    early_actionable = bool(result.get("early_entry_actionable"))
+    entry_signal = result.get("entry_signal", "none")
+    geometry = result.get("geometry") or {}
+    pivot = geometry.get("pivot")
+    tactical_pivot = result.get("tactical_pivot")
+    shakeout_seen = bool(geometry.get("base_shakeout_observed"))
+    stop = result.get("invalidation_level")
+    risk = result.get("risk_to_structure")
+    risk_atr = result.get("risk_in_atr")
+    close = result.get("close")
+
+    breakout_buyable = bool(actionable or early_actionable)
+    shakeout_tag = "基底内已见洗盘收复" if shakeout_seen else "基底内未见明显洗盘"
+    if actionable and status == "breakout_confirmed":
+        breakout_cn = (
+            f"突破可买（已确认）：放量收强站上枢轴 {pivot:.2f}，止损参考 {stop:.2f}（风险 {risk:.1%}，{shakeout_tag}）。"
+        )
+    elif actionable and status == "ready":
+        breakout_cn = (
+            f"突破临近可买（Ready）：等待放量越过枢轴 {pivot:.2f} 触发，止损参考 {stop:.2f}（风险 {risk:.1%}，{shakeout_tag}）。"
+        )
+    elif early_actionable and tactical_pivot:
+        breakout_cn = (
+            f"右侧早买点可关注（{entry_signal}）：次级枢轴 {tactical_pivot:.2f}（主枢轴 {pivot:.2f}），"
+            f"止损参考 {stop:.2f}（风险 {risk:.1%}，{shakeout_tag}）。"
+        )
+    elif status == "extended":
+        breakout_cn = "突破角度不可追：价格已偏离枢轴或 MA20 过远，不适合追高。"
+    elif entry_signal == "squat_watching":
+        breakout_cn = "突破暂观望：近期出现突破下蹲（Squat），等待守住支撑并放量收复下蹲日高点（Reversal Recovery）。"
+    elif status in {"outside_stage2", "damaged", "invalidated"}:
+        breakout_cn = "突破角度不可买：趋势未成立或基底结构受损/失守。"
+    else:
+        breakout_cn = "突破角度暂未到位：结构仍在构筑，等待右侧进一步收紧缩量并靠近枢轴。"
+
+    # 2. Pullback lens (回调可买吗)
+    tp = trend_pullback or {}
+    tp_status = str(tp.get("status", "none"))
+    pullback_buyable = bool(tp.get("actionable"))
+    if pullback_buyable:
+        pullback_status = "turned_up"
+        pullback_cn = (
+            f"趋势回调可买（已拐头）：Stage 2 缩量回踩 {tp.get('support_ma')}（{tp.get('support_level'):.2f}）后向上拐头，"
+            f"止损参考 {tp.get('invalidation_level'):.2f}（风险 {tp.get('risk_to_structure'):.1%}）。"
+        )
+    elif tp_status == "waiting_turn":
+        pullback_status = "waiting_turn"
+        pullback_cn = (
+            f"正在回踩 {tp.get('support_ma')}（{tp.get('support_level'):.2f}）附近（回撤 {tp.get('pullback_depth', 0):.1%}），"
+            "但尚未向上拐头确认，暂不接飞刀，等放量/强阳转折。"
+        )
+    elif tp_status == "damaged" or (status in {"outside_stage2", "damaged"} and w_stage in {"stage_1", "stage_2_pullback"}):
+        pullback_status = "deep_repair_candidate"
+        pullback_cn = "回撤偏深或处于大调整修复段，不属于温和均线回踩；若看深调后第一修复基底，可调用 setup_type='pullback' 检查。"
+    else:
+        pullback_status = "none"
+        pullback_cn = "当前未处于标准的 Stage 2 均线回踩买点区间。"
+
+    # 3. Combined entry verdict (突破可买 / 回调可买 / 两者皆可 / 观望)
+    if breakout_buyable and pullback_buyable:
+        buy_verdict = "buy_breakout_or_pullback"
+        buy_cn = f"突破与回调维度均具备可买条件。{breakout_cn} 同时：{pullback_cn}"
+    elif actionable and status == "breakout_confirmed":
+        buy_verdict = "buy_breakout"
+        buy_cn = breakout_cn
+    elif actionable and status == "ready":
+        buy_verdict = "ready_breakout"
+        buy_cn = breakout_cn
+    elif pullback_buyable:
+        buy_verdict = "buy_pullback"
+        buy_cn = pullback_cn
+    elif early_actionable:
+        buy_verdict = "early_tactical_entry"
+        buy_cn = breakout_cn
+    elif pullback_status == "waiting_turn":
+        buy_verdict = "watch_pullback_turn"
+        buy_cn = pullback_cn
+    elif status == "extended":
+        buy_verdict = "do_not_chase"
+        buy_cn = "不适合追买：价格已明显延伸，等待向 MA10/20 回踩拐头或构筑新基底。"
+    elif entry_signal == "squat_watching":
+        buy_verdict = "wait_recovery"
+        buy_cn = breakout_cn
+    elif status in {"outside_stage2", "damaged", "invalidated"}:
+        buy_verdict = "avoid"
+        buy_cn = "当前不适合买入：趋势未成立或结构受损/失守；若属深调修复观察，请查 setup_type='pullback'。"
+    else:
+        buy_verdict = "wait_setup"
+        buy_cn = "暂不急买：既未到位突破买点，也未出现确认拐头的均线回踩。"
+
+    # 4. Sell / hold posture (适合卖吗)
+    exit_risk = result.get("exit_risk") or {}
+    posture = exit_risk.get("sell_posture", "hold_normal")
+    if posture == "defensive_exit_risk":
+        sell_verdict = "sell_or_cut_risk"
+        sell_cn = f"卖出/风控警示偏高（信号：{', '.join(exit_risk.get('signals', [])) or '趋势破坏'}）：若持仓应严守止损或果断减仓离场。"
+    elif posture == "trim_into_strength":
+        sell_verdict = "trim_into_strength"
+        sell_cn = "高位逢强减仓窗口：出现加速高潮、放量反转或放量滞涨特征，可考虑分批落袋（如卖出一半 + 移动保本止损）。"
+    elif posture == "watch_closely":
+        sell_verdict = "tighten_stop"
+        sell_cn = f"需密切盯盘/收紧保护线（{', '.join(exit_risk.get('signals', []))}）：若放量失守支撑或再添违规信号应减仓。"
+    elif posture == "hold_strong_leader":
+        sell_verdict = "hold_leader"
+        sell_cn = "强势领涨表现（网球反弹或早期强启动）：以顺势持有为主，避免被正常小幅震荡提前洗出。"
+    else:
+        sell_verdict = "hold_normal"
+        sell_cn = "当前未见显著破位或高位派发卖点，已持仓按原定止损/均线计划跟踪即可。"
+
+    risk_notes: list[str] = []
+    if risk_atr is not None and risk_atr < 1.0 and (actionable or early_actionable):
+        risk_notes.append(f"结构止损仅 {risk_atr:.2f}x ATR，小于正常日内波动噪音，注意防止盘中杂波扫损。")
+    if close is not None and close < 12.0:
+        risk_notes.append(f"当前股价 {close:.2f} 美元偏低（低于大师常规 $12–$15 门槛），波动与跳空风险通常更高。")
+    if base_stage == "late":
+        risk_notes.append("当前处于第 4+ 阶段偏后期基底，突破失败率高于早期基底，不宜重仓追高。")
+    if (result.get("risk_evidence") or {}).get("downside_gap_risk", {}).get("is_serial_gapper"):
+        risk_notes.append("近半年多次大幅向下跳空（Serial Gapper），严防隔夜跳空风险。")
+    if geometry.get("overhead_supply_shocks"):
+        risk_notes.append("当前基底内存在未收复的巨量砸盘日，临近前高时需更大买盘消化。")
+    if result.get("recent_gap_breakout"):
+        gb = result["recent_gap_breakout"]
+        gap_high = gb["gap_day_high"]
+        gap_tail = "已突破跳空日高点" if gb.get("cleared_gap_high") else f"可观察能否突破跳空日高点 {gap_high:.2f}"
+        risk_notes.append(
+            f"近期存在向上跳空事件（{gb['date']}，跳空 {gb['gap']:.1%}，低点 {gb['gap_day_low']:.2f} 守住）；{gap_tail}。"
+        )
+
+    return {
+        "trend": trend_cn,
+        "breakout_buyable": breakout_buyable,
+        "breakout_summary": breakout_cn,
+        "pullback_buyable": pullback_buyable,
+        "pullback_status": pullback_status,
+        "pullback_summary": pullback_cn,
+        "buy_verdict": buy_verdict,
+        "buy_summary": buy_cn,
+        "sell_verdict": sell_verdict,
+        "sell_summary": sell_cn,
+        "risk_notes": risk_notes,
+    }

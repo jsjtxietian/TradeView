@@ -124,9 +124,15 @@ class SetupSeries:
                         "date": self.date(j),
                         "gap": float(gap),
                         "volume_ratio": float(vr),
+                        "gap_day_high": float(self.h[j]),
                         "gap_day_low": float(self.low[j]),
                         "bars_since": i - j,
                         "low_held": bool(self.low[j : i + 1].min() >= self.low[j] * 0.99),
+                        "cleared_gap_high": bool(
+                            i > j
+                            and self.low[j : i + 1].min() >= self.low[j] * 0.99
+                            and np.any(self.c[j + 1 : i + 1] > self.h[j])
+                        ),
                         "mature_extension_warning": bool(
                             j >= 63
                             and self.c[j] / self.c[j - 63] > 2
@@ -163,15 +169,26 @@ class SetupSeries:
         highs = [s["index"] for s in known if s["kind"] == "high"][-2:]
         lows = [s["index"] for s in known if s["kind"] == "low"][-2:]
         tolerance = self.p["risk_swing_tolerance"]
-        return bool(
+        above_mas = bool(
+            self.c[i] > max(self.ma[20][i], self.ma[50][i], self.ma[200][i])
+            and self.ma[20][i] > self.ma[20][i - 5]
+            and self.ma[50][i] > self.ma[50][i - 10]
+        )
+        if not above_mas:
+            return False
+        classic_repair = bool(
             len(highs) == len(lows) == 2
             and self.h[highs[-1]] > self.h[highs[0]] * (1 + tolerance)
             and self.low[lows[-1]] > self.low[lows[0]] * (1 + tolerance)
             and self.c[i] >= self.h[highs[-1]]
-            and self.c[i] > max(self.ma[20][i], self.ma[50][i], self.ma[200][i])
-            and self.ma[20][i] > self.ma[20][i - 5]
-            and self.ma[50][i] > self.ma[50][i - 10]
         )
+        # Stage 1->2 flattened MA200 turnaround (Momentum Masters S4-4 Ryan LULU example):
+        # MA200 flattened (within -0.3% over 21d), MA50 rising above MA200 or turning up, higher lows established.
+        ma200_flat = bool(self.ma[200][i - 21] > 0 and (self.ma[200][i] / self.ma[200][i - 21] - 1) >= -0.003)
+        higher_lows = bool(len(lows) == 2 and self.low[lows[-1]] > self.low[lows[0]] * (1 + tolerance))
+        reclaimed_high = bool(highs and self.c[i] >= self.h[highs[-1]])
+        flat_ma200_turn = bool(ma200_flat and higher_lows and reclaimed_high)
+        return classic_repair or flat_ma200_turn
 
     def _geometry(self, end: int) -> dict[str, Any]:
         """Only the current base-first engine; end excludes the signal bar."""
@@ -237,6 +254,8 @@ class SetupSeries:
                 "contractions": [],
             }
         pivot, floor = g["pivot"], g["floor"]
+        tactical_pivot = float(g.get("tactical_pivot", pivot))
+        tactical_pivot_kind = str(g.get("tactical_pivot_kind", "outer_pivot"))
         from copy import deepcopy
 
         from trenddeck.setups.right_side import _observe
@@ -248,15 +267,53 @@ class SetupSeries:
             right_side["as_of_session"] = self.date(i)
             right_side["attempts"] = [_observe(self, x, i + 1) for x in right_side["attempts"]]
             right_side["pause"] = right_side["attempts"][-1]
-        pause_state = (right_side.get("pause") or {}).get("state")
+        pause_obj = right_side.get("pause") or {}
+        pause_state = pause_obj.get("state")
         distance = float(close / pivot - 1)
+        tactical_distance = float(close / tactical_pivot - 1) if tactical_pivot > 0 else distance
         risk = float(1 - floor * (1 - self.p["stop_buffer"]) / close)
+        atr20 = float(np.mean(self.trp[max(0, i - 20) : i])) if i > 0 else 0.0
+        risk_in_atr = round(float(risk / max(atr20, 1e-8)), 2) if atr20 > 0 else None
         volume_ratio = float(v[i] / max(np.mean(v[i - 50 : i]), 1))
         close_location = float((close - low[i]) / max(h[i] - low[i], 1e-8))
         crossed = bool(close > pivot and c[i - 1] <= pivot)
         confirmed = (
             crossed
             and volume_ratio >= self.p["breakout_volume_ratio"]
+            and close_location >= self.p["breakout_close_location"]
+        )
+        # Multi-day institutional follow-through confirmation (Momentum Masters S4-11, S4-12, S4-14, S4-15):
+        # Crossed pivot 1-2 bars ago, stayed above pivot on closes, and now gets volume + strong close follow-through.
+        multi_day_confirmed = False
+        if not confirmed and has_base and close > pivot:
+            for offset_days in (1, 2):
+                b_idx = i - offset_days
+                if b_idx >= 51 and c[b_idx] > pivot >= c[b_idx - 1] and np.all(c[b_idx : i + 1] > pivot):
+                    window_vrs = [float(v[k] / max(np.mean(v[k - 50 : k]), 1)) for k in range(b_idx, i + 1)]
+                    if (
+                        (volume_ratio >= self.p["breakout_volume_ratio"] and close > c[i - 1] and close_location >= self.p["breakout_close_location"])
+                        or (np.mean(window_vrs) >= 1.35 and np.all(np.diff(c[b_idx : i + 1]) > 0) and close_location >= 0.55)
+                    ):
+                        multi_day_confirmed = True
+                        break
+        # Consecutive institutional follow-through up days (Ryan S4-11/S4-18: 2-3+ days of >1.25x volume)
+        consecutive_high_vol_up_days = 0
+        for k in range(i, max(49, i - 10), -1):
+            k_vr = float(v[k] / max(np.mean(v[k - 50 : k]), 1))
+            if c[k] > c[k - 1] and k_vr >= 1.25:
+                consecutive_high_vol_up_days += 1
+            else:
+                break
+        # Tactical (early) pivot breakout/ready (Handle / 3-C Cheat / Low Cheat)
+        tactical_crossed = bool(
+            has_base
+            and tactical_pivot_kind != "outer_pivot"
+            and close > tactical_pivot
+            and c[i - 1] <= tactical_pivot
+        )
+        tactical_confirmed = bool(
+            tactical_crossed
+            and volume_ratio >= 1.35
             and close_location >= self.p["breakout_close_location"]
         )
         rs = None
@@ -325,7 +382,9 @@ class SetupSeries:
         # The books require an established advance, not just low absolute volatility.
         leadership = bool(g.get("prior_advance_quality", 0) >= 0.5)
         eligible = trend_ok and liquid and volume_valid and price_mode == "adjusted"
-        damage = structure_risk(c, h, low, v, self.trp, self.ma, self.swings, self.dates, i, g, self.p)
+        damage = structure_risk(
+            c, h, low, v, self.trp, self.ma, self.swings, self.dates, i, g, self.p, open_prices=self.o
+        )
         failures = self.pivot_failures(i, g) if self.p["damage_filters_enabled"] else []
         if any(e["active"] for e in failures):
             damage["blocks"].append("failed_frozen_pivot")
@@ -344,7 +403,7 @@ class SetupSeries:
             status = "invalidated"
         elif overextended:
             status = "extended"
-        elif confirmed and structural:
+        elif (confirmed or multi_day_confirmed) and structural:
             status = "breakout_confirmed"
         elif crossed and structural:
             status = "breakout_unconfirmed"
@@ -361,6 +420,42 @@ class SetupSeries:
         caps = {"outside_stage2": 39, "damaged": 24, "no_base": 49, "invalidated": 25, "extended": 49}
         score = min(quality, caps.get(status, 100), 100 if eligible else 39)
         gaps = self.gap_events(i)
+        held_gaps = [ev for ev in gaps if ev["low_held"] and ev["bars_since"] <= 15]
+        recent_gap_breakout = held_gaps[-1] if held_gaps else None
+        tactical_ready = bool(
+            structural
+            and status == "developing"
+            and tactical_pivot_kind != "outer_pivot"
+            and -self.p["ready_distance"] <= tactical_distance <= 0.0
+            and g["volume_quality"] >= self.p["ready_min_volume_quality"]
+        )
+        early_entry_actionable = bool(
+            eligible
+            and leadership
+            and not damage_blocked
+            and not overextended
+            and 0 < risk <= self.p["max_risk"]
+            and (
+                (tactical_confirmed and structural)
+                or (tactical_ready and tactical_pivot_kind in {"handle_pivot", "cheat_pivot"})
+            )
+        )
+        squat_session = pause_obj.get("squat_session")
+        reversal_recovery_session = pause_obj.get("reversal_recovery_session")
+        if status == "breakout_confirmed":
+            entry_signal = "outer_breakout_confirmed"
+        elif reversal_recovery_session == self.date(i):
+            entry_signal = "reversal_recovery"
+        elif tactical_confirmed and structural and status in {"developing", "ready"}:
+            entry_signal = "tactical_breakout_confirmed"
+        elif status == "ready":
+            entry_signal = "outer_ready"
+        elif tactical_ready:
+            entry_signal = "tactical_ready"
+        elif squat_session and not reversal_recovery_session and status not in {"invalidated", "damaged"}:
+            entry_signal = "squat_watching"
+        else:
+            entry_signal = "none"
         reasons = []
         if damage_blocked:
             reasons.extend(damage["blocks"])
@@ -382,6 +477,14 @@ class SetupSeries:
             reasons.append("aligned_benchmark_unavailable_no_rs_points")
         if status == "extended" or overextended:
             reasons.append("extended_from_pivot_or_ma20")
+        if damage.get("downside_gap_risk", {}).get("is_serial_gapper"):
+            reasons.append("serial_gapper_risk")
+        if has_base and g.get("overhead_supply_shocks"):
+            reasons.append("overhead_supply_shock_in_base")
+        if has_base and g.get("time_compression_v_shape"):
+            reasons.append("v_shaped_time_compression")
+        if has_base and g.get("wedging_handle"):
+            reasons.append("wedging_handle_caution")
         result = {
             **base,
             "status": status,
@@ -401,10 +504,16 @@ class SetupSeries:
                 and 0 < risk <= self.p["max_risk"]
                 and status in {"ready", "breakout_confirmed"}
             ),
+            "early_entry_actionable": early_entry_actionable,
+            "entry_signal": entry_signal,
             "pattern": g["pattern"],
             "close": float(close),
             "distance_to_pivot": distance,
+            "tactical_pivot": tactical_pivot if has_base else None,
+            "tactical_pivot_kind": tactical_pivot_kind if has_base else None,
+            "distance_to_tactical_pivot": tactical_distance if has_base else None,
             "risk_to_structure": risk,
+            "risk_in_atr": risk_in_atr,
             "invalidation_level": float(floor * (1 - self.p["stop_buffer"])),
             "setup_as_of_session": self.date(i - 1),
             "geometry": g,
@@ -426,9 +535,16 @@ class SetupSeries:
                 "crossed_today": crossed,
                 "volume_ratio": volume_ratio,
                 "close_location": close_location,
-                "confirmed": bool(confirmed and structural),
+                "confirmed": bool((confirmed or multi_day_confirmed) and structural),
+                "multi_day_confirmed": bool(multi_day_confirmed and structural),
+                "consecutive_high_vol_up_days": consecutive_high_vol_up_days,
+                "tactical_crossed_today": tactical_crossed,
+                "tactical_confirmed": bool(tactical_confirmed and structural),
+                "squat_session": squat_session,
+                "reversal_recovery_session": reversal_recovery_session,
             },
             "gap_events": gaps,
+            "recent_gap_breakout": recent_gap_breakout,
             "warnings": reasons,
         }
         from trenddeck.setups.shapes import shape_context
@@ -439,14 +555,23 @@ class SetupSeries:
         from trenddeck.setups.base_stage import stage_context
 
         context = self.bases.snapshot(i)
+        stage_info = stage_context(context["catalogue"], c, self.ma[200], self.dates, i, self.p)
         result["base_context"] = {
             "selected_base_id": g.get("base_id"),
             "active_count": context["active_count"],
             "catalogue": context["catalogue"],
-            "stage": stage_context(context["catalogue"], c, self.ma[200], self.dates, i, self.p),
+            "stage": stage_info,
         }
-        result["invalidation"] = base_validity(self, i, g, result["invalidation_level"])
+        invalidation = base_validity(self, i, g, result["invalidation_level"])
+        if invalidation is not None:
+            invalidation["pivot_reset_watching"] = bool(
+                pause_state == "invalidated" and not invalidation["outer_breached"]
+            )
+        result["invalidation"] = invalidation
         result["right_side"] = right_side
+        b_idx = g.get("breakout_index")
+        if b_idx is None and (crossed or multi_day_confirmed):
+            b_idx = i
         result["exit_risk"] = exit_risk_context(
             c,
             h,
@@ -456,7 +581,11 @@ class SetupSeries:
             self.ma,
             i,
             pivot=pivot if has_base else None,
-            recent_breakout=bool(has_base and g.get("breakout_session")),
+            recent_breakout=bool(has_base and (g.get("breakout_session") or crossed or multi_day_confirmed)),
+            breakout_index=b_idx if has_base else None,
+            floor=floor if has_base else None,
+            base_stage=stage_info.get("maturity"),
+            dates=self.dates,
         )
         return result
 

@@ -1042,22 +1042,31 @@ def compute_market_breadth(
             if stats["low52w"]:
                 b["low52w"] += 1
 
+        breakout_stats = {
+            "cohort": 0,
+            "held_low": 0,
+            "positive": 0,
+            "failed_low": 0,
+            "fresh_3d": 0,
+            "stage2_n": 0,
+            "stage2_pass": 0,
+        }
         chunk_size = 250
         for offset in range(0, len(all_symbols), chunk_size):
             chunk = all_symbols[offset : offset + chunk_size]
             placeholders = ",".join("?" for _ in chunk)
             rows = conn.execute(
                 f"""
-                SELECT symbol, session_date, high, low, close
+                SELECT symbol, session_date, high, low, close, volume
                 FROM daily_bars
                 WHERE symbol IN ({placeholders}) AND session_date >= ? AND session_date <= ?
                 ORDER BY symbol ASC, session_date ASC
                 """,
                 (*chunk, window_start, target),
             ).fetchall()
-            grouped: dict[str, list[tuple[str, float, float, float]]] = {}
-            for sym, day, h, lo, c in rows:
-                grouped.setdefault(str(sym), []).append((str(day), float(h), float(lo), float(c)))
+            grouped: dict[str, list[tuple[str, float, float, float, float]]] = {}
+            for sym, day, h, lo, c, vol in rows:
+                grouped.setdefault(str(sym), []).append((str(day), float(h), float(lo), float(c), float(vol)))
 
             for sym, bars in grouped.items():
                 if not bars or bars[-1][0] != target:
@@ -1066,6 +1075,7 @@ def compute_market_breadth(
                 h_arr = np.array([b[1] for b in bars], dtype=float)
                 lo_arr = np.array([b[2] for b in bars], dtype=float)
                 c_arr = np.array([b[3] for b in bars], dtype=float)
+                v_arr = np.array([b[4] for b in bars], dtype=float)
                 events = splits_by_symbol.get(sym)
                 if events:
                     factor = np.ones(len(bars), dtype=float)
@@ -1075,19 +1085,71 @@ def compute_market_breadth(
                     h_arr *= factor
                     lo_arr *= factor
                     c_arr *= factor
+                    v_arr /= factor
 
                 n = len(c_arr)
                 latest_close = float(c_arr[-1])
+                ma50_now = float(c_arr[-50:].mean()) if n >= 50 else np.nan
+                ma150_now = float(c_arr[-150:].mean()) if n >= 150 else np.nan
+                ma200_now = float(c_arr[-200:].mean()) if n >= 200 else np.nan
                 stats = {
                     "above_ma20": bool(latest_close > c_arr[-20:].mean()) if n >= 20 else None,
-                    "above_ma50": bool(latest_close > c_arr[-50:].mean()) if n >= 50 else None,
+                    "above_ma50": bool(latest_close > ma50_now) if n >= 50 else None,
                     "above_ma50_prev": bool(c_arr[-6] > c_arr[-55:-5].mean()) if n >= 55 else None,
-                    "above_ma200": bool(latest_close > c_arr[-200:].mean()) if n >= 200 else None,
+                    "above_ma200": bool(latest_close > ma200_now) if n >= 200 else None,
                     "high52w": bool(n >= 252 and h_arr[-1] >= h_arr[-252:].max()),
                     "low52w": bool(n >= 252 and lo_arr[-1] <= lo_arr[-252:].min()),
                 }
                 if sym in liquid_set and latest_close >= min_price:
                     record("allMarket", stats)
+                    if n >= 222:
+                        ma200_prev = float(c_arr[-221:-21].mean())
+                        breakout_stats["stage2_n"] += 1
+                        if latest_close > max(ma150_now, ma200_now) and ma50_now > ma150_now > ma200_now and ma200_now > ma200_prev:
+                            breakout_stats["stage2_pass"] += 1
+                    # Causal market-wide breakout traction / choppiness thermometer (5-10 sessions ago cohort)
+                    if n >= 70:
+                        cohort_found = False
+                        for j in range(max(50, n - 11), n - 5):
+                            prior_h = float(h_arr[j - 20 : j].max())
+                            prior_v = float(v_arr[j - 50 : j].mean())
+                            if prior_v <= 0:
+                                continue
+                            j_ma50 = float(c_arr[j - 49 : j + 1].mean())
+                            j_clv = float((c_arr[j] - lo_arr[j]) / max(h_arr[j] - lo_arr[j], 1e-8))
+                            if (
+                                c_arr[j] > prior_h
+                                and c_arr[j - 1] <= prior_h
+                                and v_arr[j] >= 1.5 * prior_v
+                                and c_arr[j] > j_ma50
+                                and j_clv >= 0.55
+                            ):
+                                breakout_stats["cohort"] += 1
+                                if float(c_arr[j + 1 :].min()) >= lo_arr[j]:
+                                    breakout_stats["held_low"] += 1
+                                if latest_close >= c_arr[j]:
+                                    breakout_stats["positive"] += 1
+                                if latest_close < lo_arr[j]:
+                                    breakout_stats["failed_low"] += 1
+                                cohort_found = True
+                                break
+                        if not cohort_found:
+                            for j in range(max(50, n - 3), n):
+                                prior_h = float(h_arr[j - 20 : j].max())
+                                prior_v = float(v_arr[j - 50 : j].mean())
+                                if prior_v <= 0:
+                                    continue
+                                j_ma50 = float(c_arr[j - 49 : j + 1].mean())
+                                j_clv = float((c_arr[j] - lo_arr[j]) / max(h_arr[j] - lo_arr[j], 1e-8))
+                                if (
+                                    c_arr[j] > prior_h
+                                    and c_arr[j - 1] <= prior_h
+                                    and v_arr[j] >= 1.5 * prior_v
+                                    and c_arr[j] > j_ma50
+                                    and j_clv >= 0.55
+                                ):
+                                    breakout_stats["fresh_3d"] += 1
+                                    break
                 if sym in sp500_set:
                     record("sp500", stats)
                 if sym in ndx100_set:
@@ -1111,11 +1173,37 @@ def compute_market_breadth(
             "netNewHighs": b["high52w"] - b["low52w"],
         }
 
+    cohort = breakout_stats["cohort"]
+    hold_rate = round(breakout_stats["held_low"] / cohort, 4) if cohort >= 5 else None
+    pos_rate = round(breakout_stats["positive"] / cohort, 4) if cohort >= 5 else None
+    fail_rate = round(breakout_stats["failed_low"] / cohort, 4) if cohort >= 5 else None
+    if hold_rate is None:
+        traction_regime = "insufficient_sample"
+    elif hold_rate >= 0.60 and (pos_rate or 0.0) >= 0.50:
+        traction_regime = "strong"
+    elif hold_rate < 0.45 or (fail_rate or 0.0) >= 0.45:
+        traction_regime = "failing_choppy"
+    else:
+        traction_regime = "mixed"
+
     return {
         "as_of_session": target,
         "allMarket": finalize(buckets["allMarket"]),
         "sp500": finalize(buckets["sp500"]),
         "ndx100": finalize(buckets["ndx100"]),
+        "stage2Pct": (
+            round(breakout_stats["stage2_pass"] / breakout_stats["stage2_n"], 4)
+            if breakout_stats["stage2_n"]
+            else None
+        ),
+        "breakoutTraction": {
+            "cohortCount": cohort,
+            "holdAboveBreakoutLowPct": hold_rate,
+            "positiveReturnPct": pos_rate,
+            "failedBelowBreakoutLowPct": fail_rate,
+            "freshBreakouts3d": breakout_stats["fresh_3d"],
+            "regime": traction_regime,
+        },
     }
 
 
@@ -1239,7 +1327,25 @@ def select_market_scan_candidates(
             ).fetchall()
         )
 
-        if setup_type == "pullback":
+        if setup_type == "ipo":
+            ipo_rows = conn.execute(
+                """
+                SELECT symbol, COUNT(*) AS n, AVG(close * volume) AS avg_dv, MAX(session_date) AS last_day
+                FROM daily_bars
+                WHERE session_date <= ?
+                GROUP BY symbol
+                HAVING n >= 20 AND n <= 252 AND last_day = ? AND avg_dv >= ?
+                """,
+                (target, target, float(min_dollar_volume)),
+            ).fetchall()
+            ipo_pool = [
+                (str(sym), float(dv))
+                for sym, _, dv, _ in ipo_rows
+                if str(sym) != "SPY" and _allowed_asset(str(sym))
+            ]
+            ipo_pool.sort(key=lambda item: (-item[1], item[0]))
+            pool = [sym for sym, _ in ipo_pool]
+        elif setup_type == "pullback":
             pool = [
                 sym
                 for sym in ratings

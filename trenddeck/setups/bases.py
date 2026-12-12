@@ -222,10 +222,58 @@ class BaseSeries:
         floor = pause["lower"] if pause else r["lower"]
         width = metrics.get("width", observed_depth)
         dry = metrics.get("volume_ratio")
+        min_dry = metrics.get("min_volume_ratio")
         atr_ratio = metrics.get("true_range_ratio")
         tight = (0.35 * (1 - clip(width, 0.03, 0.12))
                  + 0.65 * (1 - clip(atr_ratio, 0.5, 1.2))) if usable else 0.
-        volume = (1 - clip(dry, 0.4, 1.2)) if usable and dry is not None else 0.
+        if usable and dry is not None:
+            mean_vol_score = 1 - clip(dry, 0.4, 1.2)
+            # Blend in Minervini's "selling vacuum" dry-up pocket (lowest single-day volume in pause)
+            pocket_vol_score = (1 - clip(min_dry, 0.25, 0.90)) if min_dry is not None else mean_vol_score
+            tail_dist_penalty = 0.12 * min(2, int(metrics.get("recent_distribution_bars", 0)))
+            volume = max(0.0, 0.75 * mean_vol_score + 0.25 * pocket_vol_score - tail_dist_penalty)
+        else:
+            volume = 0.0
+        # Tactical (early) pivot: Ryan 90-95% handle / Minervini 3-C Cheat / Low Cheat
+        tactical_pivot = float(r["upper"])
+        tactical_pivot_kind = "outer_pivot"
+        if usable and pause and pause["role"] != "standalone_base" and pause["upper"] < r["upper"] * 0.995:
+            tactical_pivot = float(pause["upper"])
+            pos = float(pause.get("lower_position_in_parent", 0.5))
+            if pos >= 0.5:
+                tactical_pivot_kind = "handle_pivot"
+            elif pos >= 0.33:
+                tactical_pivot_kind = "cheat_pivot"
+            else:
+                tactical_pivot_kind = "low_cheat_pivot"
+        # Scan the ENTIRE current base (a..e) for unrecovered heavy-volume supply shocks (Ryan FRGI lesson)
+        overhead_supply_shocks = []
+        for j in range(max(a, 50), e):
+            p_vol = float(np.mean(s.v[j - 50 : j]))
+            if p_vol <= 0:
+                continue
+            vr = float(s.v[j] / p_vol)
+            ret = float(s.c[j] / s.c[j - 1] - 1) if j > 0 and s.c[j - 1] > 0 else 0.0
+            clv = float((s.c[j] - s.low[j]) / max(s.h[j] - s.low[j], 1e-9))
+            if vr >= 2.0 and (ret <= -0.04 or (ret < 0 and clv <= 0.25)) and s.c[e - 1] < s.h[j]:
+                overhead_supply_shocks.append({
+                    "date": s.date(j),
+                    "volume_ratio": round(vr, 2),
+                    "return": round(ret, 4),
+                    "high": float(s.h[j]),
+                })
+        # V-shaped Time Compression warning (Wizard Ch.10 p.226-227)
+        base_low_rel_idx = int(np.argmin(s.low[a:e]))
+        bars_from_low = (e - 1) - (a + base_low_rel_idx)
+        recovered_now = float(np.clip((s.c[e - 1] - r["lower"]) / max(r["upper"] - r["lower"], 1e-9), 0, 1))
+        time_compression_v_shape = bool(
+            observed_depth >= 0.18
+            and recovered_now >= 0.85
+            and bars_from_low <= 8
+            and (not usable or metrics.get("bars", 0) < 5)
+        )
+        # Base-level shakeout detection (undercut of prior swing low or settled right-side support test)
+        base_shakeout_observed = bool(pause and pause.get("shakeout_reclaimed"))
         known = [x for x in s.base_swings if x["confirmed_index"] < e and x["index"] >= a]
         legs = []
         low_indices = []
@@ -242,6 +290,12 @@ class BaseSeries:
                     }
                 )
                 low_indices.append(lo["index"])
+        if not base_shakeout_observed and len(legs) >= 2:
+            # Check if a later leg undercut an earlier leg's low and recovered above it (classic double-bottom shakeout)
+            for idx_leg in range(1, len(legs)):
+                if legs[idx_leg]["low_price"] < legs[idx_leg - 1]["low_price"] and s.c[e - 1] > legs[idx_leg - 1]["low_price"]:
+                    base_shakeout_observed = True
+                    break
         # When an already-confirmed right-side pause forms after an earlier deeper leg,
         # include it as the terminal contraction if coarse swings did not already capture it.
         if (
@@ -313,6 +367,8 @@ class BaseSeries:
             "base_low_price": r["lower"],
             "base_low_date": s.date(a + int(np.argmin(s.low[a : r["known_index"] + 1]))),
             "pivot": r["upper"],
+            "tactical_pivot": tactical_pivot,
+            "tactical_pivot_kind": tactical_pivot_kind,
             "floor": floor,
             "upper_zone": [r["upper"] * (1 - r["zone"]), r["upper"] * (1 + r["zone"])],
             "pause_start": s.date(ps),
@@ -320,6 +376,14 @@ class BaseSeries:
             "pause_width": width,
             "pause_drift": float(s.c[ps + metrics["bars"] - 1] / s.c[ps] - 1) if metrics else 0.,
             "volume_ratio_to_prior50_median": dry,
+            "min_volume_ratio_to_prior50_median": min_dry,
+            "dryup_days_below_50pct": int(metrics.get("dryup_days_below_50pct", 0)),
+            "inside_days": int(metrics.get("inside_days", 0)),
+            "wedging_handle": bool(metrics.get("wedging_up", False)),
+            "lower_half_pause": bool(pause and pause.get("role") == "lower_repair_pause"),
+            "overhead_supply_shocks": overhead_supply_shocks,
+            "time_compression_v_shape": time_compression_v_shape,
+            "base_shakeout_observed": base_shakeout_observed,
             "true_range_ratio_to_prior30": atr_ratio,
             "terminal_available": usable,
             "right_side": context,
@@ -331,6 +395,7 @@ class BaseSeries:
             "vcp_evidence": vcp,
             "base_invalidation_level": r["lower"] * (1 - r["zone"]),
             "breakout_session": s.date(r["breakout_index"]) if r["breakout_index"] is not None else None,
+            "breakout_index": r["breakout_index"],
             "recognition_basis": "confirmed_anchor_rotation_and_sideways_travel",
         }
 

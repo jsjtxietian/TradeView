@@ -46,6 +46,16 @@ def pause_metrics(s, pause, end):
                         and np.all(s.v[prices] > 0))
     volume_ratio = (float(s.v[prices].mean() / np.median(volume_reference))
                     if valid_volume else None)
+    min_volume_ratio = (float(s.v[prices].min() / np.median(volume_reference))
+                        if valid_volume else None)
+    dryup_days_below_50pct = (
+        int(np.sum(s.v[prices] < 0.5 * np.median(volume_reference))) if valid_volume else 0
+    )
+    inside_days = (
+        int(np.sum((s.h[start + 1 : stop] <= s.h[start : stop - 1]) & (s.low[start + 1 : stop] >= s.low[start : stop - 1])))
+        if stop - start >= 2
+        else 0
+    )
     n = stop - start
     split = stop - max(2, n // 3)
     early, recent = slice(start, split), slice(split, stop)
@@ -55,10 +65,22 @@ def pause_metrics(s, pause, end):
     clv = (s.c[recent] - s.low[recent]) / np.maximum(s.h[recent] - s.low[recent], 1e-9)
     distribution = int(np.sum((returns < 0) & (clv < .4)
                              & (s.v[recent] > s.v[early].mean())))
+    # O'Neil wedging handle: drifting upward along rising lows with weak/non-drying supply
+    pause_drift = float(s.c[stop - 1] / s.c[start] - 1) if n >= 2 and s.c[start] > 0 else 0.0
+    wedging_up = bool(
+        n >= 6
+        and pause_drift > 0.015
+        and s.low[recent].min() > s.low[early].min()
+        and (distribution >= 1 or (volume_change is not None and volume_change > 1.05))
+    )
     return {
         "start_session": s.date(start), "end_session": s.date(stop - 1), "bars": n,
         "width": float(1 - s.low[prices].min() / s.h[prices].max()),
         "volume_ratio": volume_ratio,
+        "min_volume_ratio": min_volume_ratio,
+        "dryup_days_below_50pct": dryup_days_below_50pct,
+        "inside_days": inside_days,
+        "wedging_up": wedging_up,
         "true_range_ratio": float(s.trp[prices].mean() / max(tr_reference.mean(), .001)),
         "recent_bars": stop - split, "recent_to_earlier_range": tr_change,
         "recent_to_earlier_volume": volume_change,
@@ -108,6 +130,7 @@ def _observe(s, pause, end):
     floor, roof, zone = pause["lower"], pause["upper"], pause["zone"]
     events, pending = [], None
     breakout, invalidated = None, None
+    squat_index, squat_high, reversal_recovery = None, None, None
     state = "intact"
     for i in range(k + 1, end):
         below = s.c[max(k + 1, i - 2) : i + 1] < floor * (1 - zone)
@@ -151,6 +174,22 @@ def _observe(s, pause, end):
                         pending.update(state="settled", settled_session=s.date(i))
                         pending = None
         state = pending["state"] if pending else "settled" if events else "intact"
+        bar_clv = float((s.c[i] - s.low[i]) / max(s.h[i] - s.low[i], 1e-9))
+        # Minervini Squat & Reversal Recovery (Think & Trade Ch.1):
+        # Intraday break above roof that stalls and closes back below roof or in lower half of day's range.
+        if breakout is None and s.h[i] > roof and (s.c[i] <= roof or bar_clv < 0.5):
+            if squat_index is None or i - squat_index > 10:
+                squat_index = i
+                squat_high = float(s.h[i])
+                reversal_recovery = None
+        elif (
+            squat_index is not None
+            and reversal_recovery is None
+            and 1 <= i - squat_index <= 10
+            and s.c[i] > max(roof, squat_high or roof)
+            and bar_clv >= 0.6
+        ):
+            reversal_recovery = s.date(i)
         if s.c[i] > roof * (1 + zone):
             if breakout is None:
                 breakout = s.date(i)
@@ -164,6 +203,10 @@ def _observe(s, pause, end):
         "state": state,
         "breakout_session": breakout,
         "invalidated_session": invalidated,
+        "squat_session": s.date(squat_index) if squat_index is not None else None,
+        "squat_high": squat_high,
+        "reversal_recovery_session": reversal_recovery,
+        "shakeout_reclaimed": any(e.get("state") == "settled" for e in events),
         "support_tests": events,
         "bars_since_recognition": end - k - 1,
         "historical_only": bool(end - k - 1 > RULES["maximum_pause_bars"]),

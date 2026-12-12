@@ -10,7 +10,7 @@ from trenddeck import market, storage
 from trenddeck import universe as market_universe
 from trenddeck.queries import latest_date, read_history, valid_date, valid_symbol
 from trenddeck.setups.engine import score_setup
-from trenddeck.setups.explanations import conditions_markdown, score_reasons
+from trenddeck.setups.explanations import build_stock_guidance, conditions_markdown, score_reasons
 from trenddeck.setups.model import MODEL_VERSION, load_model
 
 _rankings_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
@@ -21,8 +21,8 @@ def clear_setup_caches() -> None:
 
 
 def valid_setup_type(setup_type: str) -> str:
-    if setup_type not in {"base", "pullback"}:
-        raise ValueError("setup_type must be base or pullback")
+    if setup_type not in {"base", "pullback", "trend_pullback", "ipo"}:
+        raise ValueError("setup_type must be base, pullback, trend_pullback, or ipo")
     return setup_type
 
 
@@ -74,18 +74,27 @@ def _benchmark_regime(benchmark: pd.DataFrame) -> str:
 def _compact_base_fields(result: dict[str, Any]) -> dict[str, Any]:
     geometry = result.get("geometry") or {}
     relative = result.get("relative_context") or {}
+    stage_info = (result.get("base_context") or {}).get("stage") or {}
+    has_base = bool(geometry.get("base_id"))
     return {
         "actionable": bool(result.get("actionable", False)),
+        "early_entry_actionable": bool(result.get("early_entry_actionable", False)),
+        "entry_signal": result.get("entry_signal", "none"),
         "pattern": result.get("pattern"),
         "trend_phase": result.get("trend_phase"),
+        "base_stage": stage_info.get("maturity", "unknown"),
         "leadership": bool(result.get("leadership", False)),
         "rs_rating": result.get("market_rs_rating"),
         "rs_new_high_before_price": bool(relative.get("rs_new_high_before_price", False)),
         "close": result.get("close"),
-        "pivot": geometry.get("pivot") if geometry.get("base_id") else None,
-        "distance_to_pivot": result.get("distance_to_pivot") if geometry.get("base_id") else None,
-        "invalidation_level": result.get("invalidation_level") if geometry.get("base_id") else None,
-        "risk_to_structure": result.get("risk_to_structure") if geometry.get("base_id") else None,
+        "pivot": geometry.get("pivot") if has_base else None,
+        "distance_to_pivot": result.get("distance_to_pivot") if has_base else None,
+        "tactical_pivot": result.get("tactical_pivot") if has_base else None,
+        "tactical_pivot_kind": result.get("tactical_pivot_kind") if has_base else None,
+        "invalidation_level": result.get("invalidation_level") if has_base else None,
+        "risk_to_structure": result.get("risk_to_structure") if has_base else None,
+        "risk_in_atr": result.get("risk_in_atr") if has_base else None,
+        "recent_gap_breakout": result.get("recent_gap_breakout"),
         "market_regime": result.get("market_regime", "unknown"),
         "exit_risk": result.get("exit_risk"),
     }
@@ -94,10 +103,14 @@ def _compact_base_fields(result: dict[str, Any]) -> dict[str, Any]:
 def _compact_ranking_base_fields(row: dict[str, Any]) -> dict[str, Any]:
     geometry = row.get("geometry") or {}
     relative = row.get("relative_context") or {}
+    stage_info = (row.get("base_context") or {}).get("stage") or {}
     has_base = bool(geometry.get("base_id"))
     return {
         "actionable": bool(row.get("actionable", False)),
+        "early_entry_actionable": bool(row.get("early_entry_actionable", False)),
+        "entry_signal": row.get("entry_signal", "none"),
         "pattern": row.get("pattern"),
+        "base_stage": stage_info.get("maturity", "unknown"),
         "rs_rating": row.get("market_rs_rating"),
         "rs_new_high_before_price": bool(relative.get("rs_new_high_before_price", False)),
         "close": row.get("close"),
@@ -158,8 +171,99 @@ def get_setup_report(
         if include_details:
             response["details"] = result
         return _with_chart(response, stock, result, setup_type, include_chart, benchmark=benchmark)
+    if setup_type == "trend_pullback":
+        from trenddeck.setups.trend_pullback import (
+            conditions_markdown as tp_conditions,
+        )
+        from trenddeck.setups.trend_pullback import (
+            evaluate_trend_pullback,
+        )
+        from trenddeck.setups.trend_pullback import (
+            fingerprints as tp_fingerprints,
+        )
+
+        rs_rating = market_universe.lookup_symbol_rs_rating(symbol, cutoff)
+        result = evaluate_trend_pullback(stock, benchmark, cutoff, model, market_rs_rating=rs_rating)
+        response = {
+            "schema_version": 2,
+            "read_only": True,
+            "setup_type": setup_type,
+            "symbol": symbol,
+            "as_of_session": result["as_of_session"],
+            "score": None,
+            "status": result["status"],
+            "reasons": result["reasons"],
+            "actionable": result["actionable"],
+            "rs_rating": rs_rating,
+            "close": result["close"],
+            "support_ma": result["support_ma"],
+            "support_level": result["support_level"],
+            "invalidation_level": result["invalidation_level"],
+            "risk_to_structure": result["risk_to_structure"],
+            "risk_in_atr": result["risk_in_atr"],
+            "turned_up": result["turned_up"],
+            "stage_context": stage_context,
+            "conditions_markdown": tp_conditions(),
+            "model_version": model.version,
+            **tp_fingerprints(model),
+            "requested_as_of": as_of,
+            "reference_session": latest_date(benchmark),
+            "stale": bool(not benchmark.empty and latest_date(benchmark) > cutoff),
+            "coverage": {"bars": len(stock), "benchmark_available": not benchmark.empty},
+        }
+        if ticker_info:
+            response["name"] = ticker_info["name"]
+            response["asset_type"] = ticker_info["asset_type"]
+        if include_details:
+            response["details"] = result
+        return _with_chart(response, stock, result, setup_type, include_chart, benchmark=benchmark)
+    if setup_type == "ipo":
+        from trenddeck.setups.ipo import (
+            conditions_markdown as ipo_conditions,
+        )
+        from trenddeck.setups.ipo import (
+            evaluate_ipo_base,
+        )
+        from trenddeck.setups.ipo import (
+            fingerprints as ipo_fingerprints,
+        )
+
+        result = evaluate_ipo_base(stock, benchmark, cutoff, model)
+        response = {
+            "schema_version": 2,
+            "read_only": True,
+            "setup_type": setup_type,
+            "symbol": symbol,
+            "as_of_session": result["as_of_session"],
+            "score": None,
+            "status": result["status"],
+            "reasons": result["reasons"],
+            "actionable": result["actionable"],
+            "close": result["close"],
+            "pivot": result["pivot"],
+            "invalidation_level": result["invalidation_level"],
+            "risk_to_structure": result["risk_to_structure"],
+            "risk_in_atr": result["risk_in_atr"],
+            "ipo_base": result["ipo_base"],
+            "conditions_markdown": ipo_conditions(),
+            "model_version": model.version,
+            **ipo_fingerprints(model),
+            "requested_as_of": as_of,
+            "reference_session": latest_date(benchmark),
+            "stale": bool(not benchmark.empty and latest_date(benchmark) > cutoff),
+            "coverage": {"bars": len(stock), "benchmark_available": not benchmark.empty},
+        }
+        if ticker_info:
+            response["name"] = ticker_info["name"]
+            response["asset_type"] = ticker_info["asset_type"]
+        if include_details:
+            response["details"] = result
+        return _with_chart(response, stock, result, setup_type, include_chart, benchmark=benchmark)
     rs_rating = market_universe.lookup_symbol_rs_rating(symbol, cutoff)
     result = score_setup(stock, benchmark, cutoff, model, market_rs_rating=rs_rating)
+    from trenddeck.setups.trend_pullback import evaluate_trend_pullback
+
+    tp_check = evaluate_trend_pullback(stock, benchmark, cutoff, model, market_rs_rating=rs_rating)
     response = {
         "schema_version": 2,
         "read_only": True,
@@ -169,6 +273,7 @@ def get_setup_report(
         "status": result["status"],
         **_compact_base_fields(result),
         "stage_context": stage_context,
+        "guidance": build_stock_guidance(result, stage_context, trend_pullback=tp_check),
         "reasons": score_reasons(result, model),
         "conditions_markdown": conditions_markdown(model),
         "model_version": model.version,
@@ -285,9 +390,17 @@ def get_setup_rankings(
 
                     report = PullbackSeries(frame, benchmark, model).report()
                     report["market_rs_rating"] = sym_rs
+                elif setup_type == "trend_pullback":
+                    from trenddeck.setups.trend_pullback import evaluate_trend_pullback
+
+                    report = evaluate_trend_pullback(frame, benchmark, session, model, market_rs_rating=sym_rs)
+                elif setup_type == "ipo":
+                    from trenddeck.setups.ipo import evaluate_ipo_base
+
+                    report = evaluate_ipo_base(frame, benchmark, session, model)
                 else:
                     report = score_setup(frame, benchmark, model=model, market_rs_rating=sym_rs)
-                if report["status"] == "insufficient_history":
+                if report["status"] in {"insufficient_history", "not_ipo_window"}:
                     excluded.append({"symbol": symbol, "reason": report["status"], "bars": len(frame)})
                     continue
                 rows.append({"symbol": symbol, **report})
@@ -297,6 +410,14 @@ def get_setup_rankings(
             from trenddeck.setups.pullback import STATUS_ORDER
 
             rows.sort(key=lambda r: (STATUS_ORDER[r["status"]], r["symbol"]))
+        elif setup_type == "trend_pullback":
+            from trenddeck.setups.trend_pullback import STATUS_ORDER as TP_STATUS_ORDER
+
+            rows.sort(key=lambda r: (TP_STATUS_ORDER[r["status"]], -(r.get("market_rs_rating") or 0), r["symbol"]))
+        elif setup_type == "ipo":
+            from trenddeck.setups.ipo import STATUS_ORDER as IPO_STATUS_ORDER
+
+            rows.sort(key=lambda r: (IPO_STATUS_ORDER[r["status"]], r["symbol"]))
         else:
             rows.sort(key=lambda r: (-r["score"], r["symbol"]))
         total_scored = len(rows)
@@ -327,7 +448,7 @@ def get_setup_rankings(
             "rank": row["universe_rank"],
             "score": row["score"],
             "status": row["status"],
-            "reasons": row["reasons"] if setup_type == "pullback" else score_reasons(row, model),
+            "reasons": row["reasons"] if setup_type != "base" else score_reasons(row, model),
         }
         info = ticker_meta.get(row["symbol"])
         if info:
@@ -339,6 +460,22 @@ def get_setup_rankings(
             item["actionable"] = row["actionable"]
             item["rs_rating"] = row.get("market_rs_rating")
             item["pullback"] = compact_context(row)
+        elif setup_type == "trend_pullback":
+            item["actionable"] = row["actionable"]
+            item["rs_rating"] = row.get("market_rs_rating")
+            item["close"] = row.get("close")
+            item["support_ma"] = row.get("support_ma")
+            item["support_level"] = row.get("support_level")
+            item["invalidation_level"] = row.get("invalidation_level")
+            item["risk_to_structure"] = row.get("risk_to_structure")
+            item["turned_up"] = row.get("turned_up")
+        elif setup_type == "ipo":
+            item["actionable"] = row["actionable"]
+            item["close"] = row.get("close")
+            item["pivot"] = row.get("pivot")
+            item["invalidation_level"] = row.get("invalidation_level")
+            item["risk_to_structure"] = row.get("risk_to_structure")
+            item["ipo_base"] = row.get("ipo_base")
         else:
             item.update(_compact_ranking_base_fields(row))
         if include_details:
@@ -377,6 +514,34 @@ def get_setup_rankings(
             conditions_markdown=pullback_conditions(),
             ordering="status_then_symbol_not_quality_score",
             **fingerprints(model),
+        )
+    elif setup_type == "trend_pullback":
+        from trenddeck.setups.trend_pullback import (
+            conditions_markdown as tp_conditions,
+        )
+        from trenddeck.setups.trend_pullback import (
+            fingerprints as tp_fingerprints,
+        )
+
+        response.update(
+            setup_type=setup_type,
+            conditions_markdown=tp_conditions(),
+            ordering="status_then_rs_not_quality_score",
+            **tp_fingerprints(model),
+        )
+    elif setup_type == "ipo":
+        from trenddeck.setups.ipo import (
+            conditions_markdown as ipo_conditions,
+        )
+        from trenddeck.setups.ipo import (
+            fingerprints as ipo_fingerprints,
+        )
+
+        response.update(
+            setup_type=setup_type,
+            conditions_markdown=ipo_conditions(),
+            ordering="status_then_symbol_not_quality_score",
+            **ipo_fingerprints(model),
         )
     return response
 
