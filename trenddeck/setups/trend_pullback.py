@@ -1,8 +1,7 @@
 """Causal Stage 2 trend pullback observation (Momentum Masters S4-7, S7-6, S7-9).
 
 Observes orderly 3%-15% pullbacks to MA10, MA20, or MA50 inside an established
-Stage 2 uptrend, strictly separating 'waiting_turn' (never catch falling knives)
-from 'turned_up' (price turning higher off support with acceptable risk).
+Stage 2 uptrend, separating a first bounce from confirmed demand.
 """
 
 from __future__ import annotations
@@ -24,25 +23,30 @@ RULES = {
     "max_pullback": 0.15,
     "max_pullback_bars": 20,
     "ma_proximity_atr": 1.5,
+    "ma_slope_bars": 5,
+    "turn_min_atr": 0.5,
+    "low_tolerance": 0.005,
     "max_risk": 0.10,
     "min_dollar_volume": 2_000_000.0,
 }
 
 STATUS_ORDER = {
     "turned_up": 0,
-    "waiting_turn": 1,
-    "extended": 2,
-    "no_pullback": 3,
-    "damaged": 4,
-    "outside_stage2": 5,
-    "insufficient_history": 6,
+    "stabilizing": 1,
+    "waiting_turn": 2,
+    "extended": 3,
+    "no_pullback": 4,
+    "damaged": 5,
+    "outside_stage2": 6,
+    "insufficient_history": 7,
 }
 
 STATUS_TEXT = {
-    "turned_up": "Stage 2 强势股缩量有序回踩关键均线后已出现向上拐头信号，可结合止损风险观察。",
-    "waiting_turn": "Stage 2 强势股正在有序回踩均线支撑，但尚未看到向上拐头确认；按大师原则不接飞刀。",
+    "turned_up": "回踩关键均线后价格已向上拐头，回踩段和拐头日的量能分开观察。",
+    "stabilizing": "已有反弹迹象，仍待价格推进和支撑收复确认。",
+    "waiting_turn": "正在回踩均线支撑，尚未看到价格向上拐头。",
     "extended": "处于上升趋势但偏离短期均线较远，不属于均线回踩买点。",
-    "no_pullback": "上升趋势完好，但近期回撤不足 3% 或不在关键均线支撑附近。",
+    "no_pullback": "回撤幅度、持续时间或走平上升的均线支撑条件尚未满足。",
     "damaged": "回撤幅度超过 15% 或出现放量破位，不再属于温和趋势回踩。",
     "outside_stage2": "尚未满足 Stage 2 长期上升趋势，不适合做强势趋势回踩。",
     "insufficient_history": "历史不足 253 根日线，暂不判断 Stage 2 趋势回踩。",
@@ -55,9 +59,13 @@ def conditions_markdown() -> str:
         "独立于深度修复分支（pullback >= 15%），专门识别上升趋势主升浪中向 MA10/MA20/MA50 的温和有序回踩（《Momentum Masters》S4-7 / S7-6 / S7-9）。\n\n"
         "- 长期趋势：收盘站上 MA150/MA200，MA50 > MA150 > MA200 且 MA200 较 21 日前上升。\n"
         f"- 有序回撤：自近 {RULES['peak_lookback']} 日高点回撤 {RULES['min_pullback']:.0%}–{RULES['max_pullback']:.0%}，"
-        f"回踩持续不超过 {RULES['max_pullback_bars']} 个交易日，且回踩段均量低于回踩前 50 日均量。\n"
-        f"- 均线支撑：回踩低点触及或靠近 MA10、MA20 或 MA50（{RULES['ma_proximity_atr']:g} 倍 20 日 ATR 内），且收盘未有效跌破 MA50。\n"
-        "- 绝不接飞刀：区分 `waiting_turn`（仍在回落）与 `turned_up`（收阳且收盘站上前日高点或收盘位于日内上半区且收高于前日）。\n"
+        f"回踩持续不超过 {RULES['max_pullback_bars']} 个交易日。回踩均量不超过高点前 50 日均量的 1.05 倍，"
+        "当日拐头时单列当日量，不参与回踩均量和波幅计算。\n"
+        f"- 支撑：低点当日 MA10/20/50 不低于 {RULES['ma_slope_bars']} 日前，距离不超过 2.5% 和 "
+        f"{RULES['ma_proximity_atr']:g} 倍事前波幅中的较大值。\n"
+        "- 等待（waiting_turn）与初步止跌（stabilizing）仅观察。确认（turned_up）须收复当前均线，"
+        f"收盘超过前日高点、涨幅至少 {RULES['turn_min_atr']:g} ATR、收盘位置至少 55%，"
+        f"当天最低价不得低于此前回踩低点超过 {RULES['low_tolerance']:.1%}。\n"
         f"- 风险控制：以回踩低点下方 0.5% 为结构止损参考，距止损不超过 {RULES['max_risk']:.0%} 且满足流动性与复权要求才标为 `actionable`。"
     )
 
@@ -144,36 +152,55 @@ def evaluate_trend_pullback(
     max_depth = float(1.0 - pullback_low / peak) if peak > 0 else 0.0
     current_depth = float(1.0 - close / peak) if peak > 0 else 0.0
 
-    prior_vol = float(np.mean(v[max(0, peak_i - 50) : peak_i])) if peak_i >= 20 else float(np.mean(v[max(0, i - 50) : i]))
-    pb_vol = float(np.mean(v[peak_i + 1 : i + 1])) if pullback_bars >= 1 else float(v[i])
-    pb_vol_ratio = round(pb_vol / prior_vol, 2) if prior_vol > 0 else None
-    volume_contracted = bool(pb_vol_ratio is not None and pb_vol_ratio <= 1.05)
-
     # Identify which rising moving average is supporting the pullback (MA10 / MA20 / MA50)
     support_ma: str | None = None
     support_level: float | None = None
-    tol = max(0.025, RULES["ma_proximity_atr"] * atr20)
+    support_today = None
+    touch = pullback_low_i
+    touch_atr = float(trp[touch - 20 : touch].mean())
+    tol = max(0.025, RULES["ma_proximity_atr"] * touch_atr)
+    nearest = float("inf")
     for label, ma_arr in (("MA10", ma10), ("MA20", ma20), ("MA50", ma50)):
-        val = float(ma_arr[i])
-        if not np.isfinite(val) or val <= 0:
+        val = float(ma_arr[touch])
+        if not np.isfinite(val) or val <= 0 or val < ma_arr[touch - RULES["ma_slope_bars"]]:
             continue
         dist_low = abs(pullback_low / val - 1.0)
-        dist_close = close / val - 1.0
-        if dist_low <= tol and dist_close >= -0.02:
+        if dist_low <= tol and dist_low < nearest and close >= ma_arr[i] * 0.98:
+            nearest = dist_low
             support_ma = label
             support_level = round(val, 4)
-            break
+            support_today = float(ma_arr[i])
 
     clv = float((close - low[i]) / max(h[i] - low[i], 1e-8))
     prev_high = float(h[i - 1])
     prev_close = float(c[i - 1])
-    turned_up = bool(
+    prior_low = float(low[peak_i:i].min()) if pullback_bars else None
+    bounce = bool(
         pullback_bars >= 2
         and (
             (close > prev_high and clv >= 0.55)
-            or (close > prev_close and close > o[i] and clv >= 0.65 and low[i] >= pullback_low * 0.995)
+            or (close > prev_close and close > o[i] and clv >= 0.65)
         )
     )
+    turn_checks = {
+        "above_prior_high": close > prev_high,
+        "price_progress": close / prev_close - 1 >= RULES["turn_min_atr"] * atr20,
+        "prior_low_held": bool(prior_low is not None and low[i] >= prior_low * (1 - RULES["low_tolerance"])),
+        "support_reclaimed": support_today is not None and close >= support_today,
+        "strong_close": clv >= 0.55,
+    }
+    confirmed = bounce and all(turn_checks.values())
+
+    # Keep the turn bar out of both the volume gate and the heavy-breakdown check.
+    leg = slice(peak_i + 1, i if bounce else i + 1)
+    prior_vol = float(v[peak_i - 50 : peak_i].mean())
+    pb_vol = float(v[leg].mean()) if v[leg].size else None
+    pb_vol_ratio = round(pb_vol / prior_vol, 2) if pb_vol is not None and prior_vol > 0 else None
+    volume_contracted = bool(pb_vol_ratio is not None and pb_vol_ratio <= 1.05)
+    prior_range = float(trp[peak_i - 20 : peak_i].mean())
+    range_ratio = float(trp[leg].mean() / prior_range) if v[leg].size >= 2 and prior_range > 0 else None
+    turn_ratio = float(v[i] / prior_vol) if bounce and prior_vol > 0 else None
+    turn_vs_leg = float(v[i] / pb_vol) if bounce and pb_vol else None
 
     invalidation_level = round(pullback_low * 0.995, 4)
     risk = float(1.0 - invalidation_level / close) if close > 0 else None
@@ -197,7 +224,7 @@ def evaluate_trend_pullback(
         and 2 <= pullback_bars <= RULES["max_pullback_bars"]
         and support_ma is not None
     ):
-        status = "turned_up" if turned_up else "waiting_turn"
+        status = "turned_up" if confirmed else "stabilizing" if bounce else "waiting_turn"
     else:
         status = "no_pullback"
 
@@ -213,15 +240,27 @@ def evaluate_trend_pullback(
     )
 
     reasons = [STATUS_TEXT[status]]
+    if status == "stabilizing":
+        missing = {
+            "above_prior_high": "收盘越过前日高点",
+            "price_progress": f"涨幅达到 {RULES['turn_min_atr']:g} ATR",
+            "prior_low_held": "守住此前回踩低点容差带",
+            "support_reclaimed": "收复当前均线",
+            "strong_close": "收在日内区间 55% 及以上",
+        }
+        reasons.append("未满足" + "、".join(missing[k] for k, passed in turn_checks.items() if not passed) + "。")
     if stage2 and support_ma:
         reasons.append(
             f"近 {RULES['peak_lookback']} 日高点 {peak:.2f}（{str(dates[peak_i])[:10]}）回撤最大 {max_depth:.1%}，"
-            f"当前回踩 {support_ma}（{support_level:.2f}）附近，止损参考 {invalidation_level:.2f}（风险 {risk:.1%}）。"
+            f"低点当日 {support_ma} 为 {support_level:.2f}，当前为 {support_today:.2f}，"
+            f"结构失效参考 {invalidation_level:.2f}（距离 {risk:.1%}）。"
         )
-    if pb_vol_ratio is not None and status in {"turned_up", "waiting_turn"}:
+    if pb_vol_ratio is not None and status in {"turned_up", "stabilizing", "waiting_turn"}:
         reasons.append(
-            f"回踩期均量为回踩前 50 日均量的 {pb_vol_ratio:.2f} 倍（{'缩量有序' if volume_contracted else '量能偏大，需警惕派发'}）。"
+            f"回踩均量为高点前 50 日均量的 {pb_vol_ratio:.2f} 倍。"
         )
+        if turn_vs_leg is not None:
+            reasons.append(f"反弹日成交量为此前回踩均量的 {turn_vs_leg:.2f} 倍。")
     if risk_in_atr is not None and status == "turned_up" and risk_in_atr < 1.0:
         reasons.append(f"止损距离仅 {risk_in_atr:.2f}x ATR，低于正常日内波动噪音，易被洗盘触及。")
     if not liquid or price_mode != "adjusted":
@@ -245,12 +284,18 @@ def evaluate_trend_pullback(
         "current_drawdown": round(current_depth, 4),
         "pullback_bars": pullback_bars,
         "pullback_volume_ratio": pb_vol_ratio,
+        "pullback_range_ratio": range_ratio,
+        "turn_volume_ratio": turn_ratio,
+        "turn_vs_pullback": turn_vs_leg,
         "volume_contracted": volume_contracted,
         "support_ma": support_ma,
         "support_level": support_level,
+        "support_today": support_today,
+        "prior_pullback_low": prior_low,
+        "turn_checks": turn_checks,
         "invalidation_level": invalidation_level,
         "risk_to_structure": None if risk is None else round(risk, 4),
         "risk_in_atr": risk_in_atr,
-        "turned_up": turned_up,
+        "turned_up": status == "turned_up",
         "market_rs_rating": market_rs_rating,
     }

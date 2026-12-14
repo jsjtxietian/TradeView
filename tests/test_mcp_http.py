@@ -15,7 +15,7 @@ import uvicorn
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from trenddeck import market, storage
+from trenddeck import market, storage, universe
 
 
 @pytest.fixture(scope="module")
@@ -150,6 +150,8 @@ def test_real_mcp_clients_discover_and_call_tools(server_url, cached_data, monke
                     assert not setup.isError and setup.structuredContent["model_version"]
                     assert "details" not in setup.structuredContent
                     assert setup.structuredContent["reasons"]
+                    assert "stop_check" in setup.structuredContent
+                    assert "price_volume" in setup.structuredContent
                     assert setup.structuredContent["conditions_markdown"] == setups.structuredContent["conditions_markdown"]
                     pullback = await session.call_tool('get_setup_report', {'symbol':'NVDA','setup_type':'pullback'})
                     assert not pullback.isError
@@ -253,6 +255,29 @@ def test_real_mcp_clients_discover_and_call_tools(server_url, cached_data, monke
         await asyncio.gather(run_client(), run_client())
 
     asyncio.run(concurrent_clients())
+
+
+def test_setup_stop_with_actual_entry(server_url, cached_data, monkeypatch):
+    monkeypatch.setenv("TRENDDECK_MCP_TOKEN", "test-token")
+    monkeypatch.setattr(
+        universe, "load_ticker_metadata", lambda db_path=None: {"NVDA": {"asset_type": "CS", "name": "Nvidia"}}
+    )
+
+    async def run_client():
+        async with httpx.AsyncClient(headers={"Authorization": "Bearer test-token"}) as http:
+            async with streamable_http_client(server_url + "/mcp", http_client=http) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    plain = await session.call_tool("get_setup_report", {"symbol": "NVDA"})
+                    held = await session.call_tool("get_setup_report", {"symbol": "NVDA", "entry_price": 100})
+                    assert not held.isError
+                    report = held.structuredContent
+                    assert report["stop_check"]["stop_price"] == 92
+                    assert report["stop_check"]["remaining_atr"] is not None
+                    assert report["price_volume"] == plain.structuredContent["price_volume"]
+                    assert report["status"] == plain.structuredContent["status"]
+
+    asyncio.run(run_client())
 
 
 def test_symbol_report_returns_upstream_rate_limit_as_mcp_error(server_url, cached_data, monkeypatch):

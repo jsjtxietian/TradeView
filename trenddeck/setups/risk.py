@@ -12,6 +12,50 @@ import numpy as np
 import pandas as pd
 
 
+def equity_stop_check(report: Mapping[str, Any], entry_price: float | None = None) -> dict[str, Any]:
+    """Compare a stock's structure with an 8% loss limit without inferring a position."""
+    kind = report.get("asset_type")
+    if kind not in {"CS", "ADRC"}:
+        return {"status": "not_applicable" if kind else "unknown_asset"}
+    close = report.get("close")
+    if not close or close <= 0:
+        return {"status": "missing_price"}
+    reference = close if entry_price is None else entry_price
+    if not np.isfinite(reference) or reference <= 0:
+        raise ValueError("entry_price must be finite and positive")
+    limit = round(reference * 0.92, 10)
+    level = report.get("invalidation_level")
+    if report.get("setup_type") == "trend_pullback" and report.get("status") not in {
+        "waiting_turn", "stabilizing", "turned_up"
+    }:
+        level = None
+    repair = report.get("pullback") or {}
+    if repair.get("base_role") == "active" and repair.get("support_distance") is not None:
+        level = close * (1 - repair["support_distance"])
+    evidence = report.get("price_volume") or {}
+    atr = evidence.get("atr20_pct")
+    room = (close - limit) / (close * atr) if atr and atr > 0 else None
+
+    def within_limit(price):
+        if price is None or price <= 0:
+            return None
+        return bool(limit <= round(price, 10) < reference)
+
+    turn_level = (evidence.get("pullback") or {}).get("invalidation_level")
+    return {
+        "status": "reference_only" if entry_price is None else "entry_supplied",
+        "reference_price": reference,
+        "loss_limit": 0.08,
+        "stop_price": limit,
+        "close_at_or_below_stop": None if entry_price is None else bool(close <= limit),
+        "structure_within_limit": within_limit(level),
+        "pullback_within_limit": within_limit(turn_level),
+        "remaining_atr": round(room, 3) if room is not None else None,
+        "high_volatility": bool(atr >= 0.04) if atr else None,
+        "less_than_two_atr": bool(room < 2 - 1e-10) if room is not None and room > 0 else None,
+    }
+
+
 def structure_risk(
     close: np.ndarray,
     high: np.ndarray,

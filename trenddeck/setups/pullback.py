@@ -352,7 +352,7 @@ class PullbackSeries:
             "actionable": bool(
                 quality
                 and all(trend.values())
-                and status in {"ready", "breakout", "accepted"}
+                and status in {"breakout", "accepted"}
                 and risk is not None
                 and 0 < risk <= s.p["max_risk"]
             ),

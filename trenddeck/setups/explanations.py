@@ -260,7 +260,7 @@ def conditions_markdown(model: SetupModel) -> str:
             "- 长期趋势：价格高于 MA150/MA200、MA150 高于 MA200，且 MA200 较二十一日前上升。",
             f"- 临近突破：价格距阻力不超过下方 {p['ready_distance']:.0%}；"
             f"末端平台宽度不超过 {p['max_pause_width']:.0%}，并满足形态和缩量门槛。"
-            "标记为 actionable 还须具备合格前段推进（leadership）与结构止损风险约束。",
+            "ready 只供观察。主枢轴确认突破且通过前段推进、数据和风险检查后才标记 actionable。",
             f"- 放量确认：当日收盘越过事先形成的阻力，成交量至少为此前五十日均量的 "
             f"{p['breakout_volume_ratio']:g} 倍，收盘位于当日区间上方 "
             f"{1 - p['breakout_close_location']:.0%} 内。",
@@ -349,8 +349,8 @@ def build_stock_guidance(
         trend_cn = f"未处于健康上升趋势（Weinstein={w_stage}，{rs_text}），整体偏弱或处于筑底/下跌阶段。"
 
     # 1. Breakout lens (突破可买吗)
-    actionable = bool(result.get("actionable"))
-    early_actionable = bool(result.get("early_entry_actionable"))
+    actionable = bool(result.get("actionable") and status == "breakout_confirmed")
+    early_actionable = bool(result.get("early_entry_actionable") and result.get("entry_signal") != "tactical_ready")
     entry_signal = result.get("entry_signal", "none")
     geometry = result.get("geometry") or {}
     pivot = geometry.get("pivot")
@@ -367,15 +367,19 @@ def build_stock_guidance(
         breakout_cn = (
             f"突破可买（已确认）：放量收强站上枢轴 {pivot:.2f}，止损参考 {stop:.2f}（风险 {risk:.1%}，{shakeout_tag}）。"
         )
-    elif actionable and status == "ready":
-        breakout_cn = (
-            f"突破临近可买（Ready）：等待放量越过枢轴 {pivot:.2f} 触发，止损参考 {stop:.2f}（风险 {risk:.1%}，{shakeout_tag}）。"
-        )
     elif early_actionable and tactical_pivot:
         breakout_cn = (
-            f"右侧早买点可关注（{entry_signal}）：次级枢轴 {tactical_pivot:.2f}（主枢轴 {pivot:.2f}），"
+            f"次级枢轴 {tactical_pivot:.2f} 已确认突破，主枢轴 {pivot:.2f} 尚未确认，"
             f"止损参考 {stop:.2f}（风险 {risk:.1%}，{shakeout_tag}）。"
         )
+    elif status == "ready" and pivot:
+        breakout_cn = f"接近主枢轴 {pivot:.2f}，尚未确认突破，仅供观察。"
+    elif entry_signal == "tactical_ready" and tactical_pivot:
+        breakout_cn = f"接近次级枢轴 {tactical_pivot:.2f}，尚未确认突破，仅供观察。"
+    elif status == "breakout_unconfirmed":
+        breakout_cn = "价格已越过主枢轴，量能或收盘强度尚未确认。"
+    elif status == "breakout_confirmed":
+        breakout_cn = "主枢轴突破已确认，尚未通过全部前段推进、数据和风险检查。"
     elif status == "extended":
         breakout_cn = "突破角度不可追：价格已偏离枢轴或 MA20 过远，不适合追高。"
     elif entry_signal == "squat_watching":
@@ -392,9 +396,15 @@ def build_stock_guidance(
     if pullback_buyable:
         pullback_status = "turned_up"
         pullback_cn = (
-            f"趋势回调可买（已拐头）：Stage 2 缩量回踩 {tp.get('support_ma')}（{tp.get('support_level'):.2f}）后向上拐头，"
-            f"止损参考 {tp.get('invalidation_level'):.2f}（风险 {tp.get('risk_to_structure'):.1%}）。"
+            f"Stage 2 回踩 {tp.get('support_ma')}（{tp.get('support_level'):.2f}）后向上拐头，"
+            f"结构失效参考 {tp.get('invalidation_level'):.2f}（距离 {tp.get('risk_to_structure'):.1%}）。"
         )
+    elif tp_status == "turned_up":
+        pullback_status = "turned_up"
+        pullback_cn = "价格已向上拐头，尚未满足全部回踩条件。"
+    elif tp_status == "stabilizing":
+        pullback_status = "stabilizing"
+        pullback_cn = "出现止跌迹象，等待收复支撑并有效越过前日高点。"
     elif tp_status == "waiting_turn":
         pullback_status = "waiting_turn"
         pullback_cn = (
@@ -415,16 +425,16 @@ def build_stock_guidance(
     elif actionable and status == "breakout_confirmed":
         buy_verdict = "buy_breakout"
         buy_cn = breakout_cn
-    elif actionable and status == "ready":
-        buy_verdict = "ready_breakout"
-        buy_cn = breakout_cn
     elif pullback_buyable:
         buy_verdict = "buy_pullback"
         buy_cn = pullback_cn
     elif early_actionable:
         buy_verdict = "early_tactical_entry"
         buy_cn = breakout_cn
-    elif pullback_status == "waiting_turn":
+    elif status == "ready" or entry_signal == "tactical_ready":
+        buy_verdict = "ready_breakout"
+        buy_cn = breakout_cn
+    elif pullback_status in {"waiting_turn", "stabilizing"}:
         buy_verdict = "watch_pullback_turn"
         buy_cn = pullback_cn
     elif status == "extended":

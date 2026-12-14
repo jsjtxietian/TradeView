@@ -93,8 +93,11 @@ def test_below_ma200_blocks_repair_even_when_average_is_rising(rising):
 
 
 def test_losing_ma200_disables_actionability_without_erasing_base():
-    s = PullbackSeries(frame())
+    # Break the frozen upper band while keeping structural risk below 10%.
+    s = PullbackSeries(frame(tail=np.linspace(132, 149, 15)))
     s.report()
+    ready = [r for r in s.timeline if r["status"] == "ready"]
+    assert ready and not any(r["actionable"] for r in ready)
     i = next(
         i
         for i, r in enumerate(s.timeline)

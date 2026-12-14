@@ -215,7 +215,7 @@ def evaluate_ipo_base(
             )
 
     actionable = bool(
-        status in {"ready", "breakout_confirmed"}
+        status == "breakout_confirmed"
         and liquid
         and price_mode == "adjusted"
         and risk is not None

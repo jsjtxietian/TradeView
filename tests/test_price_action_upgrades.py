@@ -214,7 +214,7 @@ def test_ipo_primary_base_is_causal_and_handles_short_history():
 
     ready = evaluate_ipo_base(frame.iloc[:-1], bench.iloc[:-1])
     assert ready["status"] == "ready"
-    assert ready["actionable"] is True
+    assert ready["actionable"] is False
 
     bo = evaluate_ipo_base(frame, bench)
     assert bo["status"] == "breakout_confirmed"

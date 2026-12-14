@@ -12,6 +12,7 @@ from trenddeck.queries import latest_date, read_history, valid_date, valid_symbo
 from trenddeck.setups.engine import score_setup
 from trenddeck.setups.explanations import build_stock_guidance, conditions_markdown, score_reasons
 from trenddeck.setups.model import MODEL_VERSION, load_model
+from trenddeck.setups.price_volume import price_volume_evidence
 
 _rankings_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
 
@@ -168,9 +169,10 @@ def get_setup_report(
             response["name"] = ticker_info["name"]
             response["asset_type"] = ticker_info["asset_type"]
         response["pullback"] = compact_context(result)
+        response["close"] = result["close"]
         if include_details:
             response["details"] = result
-        return _with_chart(response, stock, result, setup_type, include_chart, benchmark=benchmark)
+        return _finish_report(response, stock, result, setup_type, include_chart, benchmark)
     if setup_type == "trend_pullback":
         from trenddeck.setups.trend_pullback import (
             conditions_markdown as tp_conditions,
@@ -198,6 +200,9 @@ def get_setup_report(
             "close": result["close"],
             "support_ma": result["support_ma"],
             "support_level": result["support_level"],
+            "support_today": result.get("support_today"),
+            "support_session": result.get("pullback_low_session") if result["support_ma"] else None,
+            "turn_checks": result.get("turn_checks"),
             "invalidation_level": result["invalidation_level"],
             "risk_to_structure": result["risk_to_structure"],
             "risk_in_atr": result["risk_in_atr"],
@@ -216,7 +221,7 @@ def get_setup_report(
             response["asset_type"] = ticker_info["asset_type"]
         if include_details:
             response["details"] = result
-        return _with_chart(response, stock, result, setup_type, include_chart, benchmark=benchmark)
+        return _finish_report(response, stock, result, setup_type, include_chart, benchmark)
     if setup_type == "ipo":
         from trenddeck.setups.ipo import (
             conditions_markdown as ipo_conditions,
@@ -258,7 +263,7 @@ def get_setup_report(
             response["asset_type"] = ticker_info["asset_type"]
         if include_details:
             response["details"] = result
-        return _with_chart(response, stock, result, setup_type, include_chart, benchmark=benchmark)
+        return _finish_report(response, stock, result, setup_type, include_chart, benchmark)
     rs_rating = market_universe.lookup_symbol_rs_rating(symbol, cutoff)
     result = score_setup(stock, benchmark, cutoff, model, market_rs_rating=rs_rating)
     from trenddeck.setups.trend_pullback import evaluate_trend_pullback
@@ -292,10 +297,11 @@ def get_setup_report(
             **result,
             "model": {"parameters": dict(model.parameters), "weights": dict(model.weights)},
         }
-    return _with_chart(response, stock, result, setup_type, include_chart, benchmark=benchmark)
+    return _finish_report(response, stock, result, setup_type, include_chart, benchmark, tp_check)
 
 
-def _with_chart(response, stock, result, setup_type, include_chart, benchmark=None):
+def _finish_report(response, stock, result, setup_type, include_chart, benchmark, trend_pullback=None):
+    response["price_volume"] = price_volume_evidence(stock, result, setup_type, trend_pullback)
     if include_chart:
         from trenddeck.setups.chart import render_setup_chart
 

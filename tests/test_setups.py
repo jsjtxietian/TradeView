@@ -75,6 +75,21 @@ def test_historical_score_is_prefix_invariant_and_pivots_have_confirmation_dates
     json.dumps(expected, allow_nan=False)
 
 
+def test_ready_levels_are_watch_only():
+    from trenddeck.setups.explanations import build_stock_guidance
+
+    f, b = pattern_frame()
+    tactical = score_setup(f, b)
+    assert tactical["entry_signal"] == "tactical_ready"
+    assert not tactical["early_entry_actionable"]
+    assert not build_stock_guidance(tactical)["breakout_buyable"]
+    f.loc[f.index[-1], ["Open", "High", "Low", "Close"]] = [117, 117.1, 116.9, 117]
+    main = score_setup(f, b)
+    assert main["status"] == "ready" and not main["actionable"]
+    guidance = build_stock_guidance(main)
+    assert not guidance["breakout_buyable"] and guidance["buy_verdict"] == "ready_breakout"
+
+
 def test_signal_bar_does_not_move_pivot_and_breakout_requires_volume():
     f, b = breakout_frame()
     before = score_setup(f, b, model=load_model())

@@ -20,6 +20,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from trenddeck import queries
 from trenddeck.setups import queries as setup_queries
 from trenddeck.setups.model import MODEL_VERSION
+from trenddeck.setups.risk import equity_stop_check
 
 
 def env_list(name: str) -> list[str]:
@@ -46,7 +47,7 @@ def create_mcp_server() -> FastMCP:
             "market-cap lookup for small/mid-cap breakouts), 'trend_pullback' (Stage 2 MA10/20/50 turn-up pullbacks — "
             "pair with your external market-cap lookup for large-cap pullbacks), 'pullback' (deep >=15% repair bases — "
             "classic large-cap correction recovery), or 'ipo' (20-252d IPO primary bases); use actionable_only=true "
-            "for ready/confirmed entries. "
+            "for confirmed primary signals. Ready and stabilizing are watch-only. "
             "Then call get_setup_report(symbol, include_chart=true) for geometry, tactical_pivot (handle/3-C cheat), "
             "base_stage, risk_in_atr, rs_rating (1-99), exit_risk (post-breakout violations, tennis ball vs egg, "
             "key reversal, churning, early-stage exception), dual-lens guidance (breakout_buyable vs pullback_buyable "
@@ -98,6 +99,7 @@ def _register_read_tools(server: FastMCP) -> None:
         include_details: bool = False,
         setup_type: str = "base",
         include_chart: bool = False,
+        entry_price: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None,
     ) -> Annotated[CallToolResult, dict[str, Any]]:
         """Return entry-quality score, actionable levels, tactical_pivot (handle/cheat),
         base_stage, risk_in_atr, Weinstein stage_context, stateless exit_risk (post-breakout
@@ -109,6 +111,11 @@ def _register_read_tools(server: FastMCP) -> None:
         evidence. include_details adds full diagnostics under details. include_chart adds a
         native PNG image with OHLCV, MAs, 50-day volume MA, relative strength vs SPY, and base
         markers. Local store only; as_of is an inclusive YYYY-MM-DD cutoff.
+        price_volume gives advisory evidence on range contraction, turn volume and
+        breakout progress. These observations do not override the setup status.
+        stop_check compares CS/ADRC structure and remaining ATR room with an 8% stop. Supply split-adjusted
+        entry_price for a close-only position check. Otherwise the close is a hypothetical
+        reference. ETFs are excluded. No intraday execution or position is inferred.
         """
         report = await anyio.to_thread.run_sync(
             partial(
@@ -121,6 +128,7 @@ def _register_read_tools(server: FastMCP) -> None:
                 include_chart,
             )
         )
+        report["stop_check"] = equity_stop_check(report, entry_price)
         image = None
         if include_chart:
             image = ImageContent(type="image", mimeType="image/png", data=report["chart"].pop("data"))

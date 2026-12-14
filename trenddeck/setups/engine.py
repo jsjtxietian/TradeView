@@ -435,10 +435,9 @@ class SetupSeries:
             and not damage_blocked
             and not overextended
             and 0 < risk <= self.p["max_risk"]
-            and (
-                (tactical_confirmed and structural)
-                or (tactical_ready and tactical_pivot_kind in {"handle_pivot", "cheat_pivot"})
-            )
+            and tactical_confirmed
+            and structural
+            and status in {"developing", "ready"}
         )
         squat_session = pause_obj.get("squat_session")
         reversal_recovery_session = pause_obj.get("reversal_recovery_session")
@@ -502,7 +501,7 @@ class SetupSeries:
                 eligible
                 and leadership
                 and 0 < risk <= self.p["max_risk"]
-                and status in {"ready", "breakout_confirmed"}
+                and status == "breakout_confirmed"
             ),
             "early_entry_actionable": early_entry_actionable,
             "entry_signal": entry_signal,

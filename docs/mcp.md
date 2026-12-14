@@ -142,6 +142,27 @@ Markdown 按当前模型实际权重与规则生成，整体形态分与突破�
 `include_details=true` 可看历史尝试、失败记录与未通过的趋势条件。两类结果分别使用各自的评分／观察条件说明。
 回测不注册为 MCP 工具；历史验证保留在本地研究脚本和 HTTP 研究接口中。
 
+单股 `get_setup_report` 的 `stop_check` 仅对普通股和 ADR 比较 8% 止损线与结构失效位。
+Hermes 可传入与观察日拆股口径一致的实际成本 `entry_price`，此时
+`close_at_or_below_stop` 表示当日收盘是否触线。未传成本时以收盘价作假设参考，
+`status=reference_only`，触线判断为 null。`structure_within_limit` 为 true 表示
+失效位在止损线及以上且低于参考成本，无有效结构时为 null。ETF 等返回
+`not_applicable`，证券类型缺失返回 `unknown_asset`。该判断不修改评分或信号，
+不推断持仓和盘中成交。市值分组由调用方处理。深度修复请用 `setup_type=pullback`，
+默认报告的 `guidance.pullback_buyable` 仅描述均线回踩。
+
+### Hermes 单股量价观察
+
+`ready`、`tactical_ready` 为观察状态，不代表对应枢轴已突破。主枢轴尚未突破时，次级枢轴可独立确认，查 `early_entry_actionable`。查询准备中的形态请保留 `actionable_only=false`。
+均线回踩区分等待、初步止跌（`stabilizing`）和确认（`turned_up`）。`support_level` 为低点当日的均线，`support_today` 为同一均线在观察日的值。低点日均线需不低于五个交易日前。确认看 `turn_checks`，即收复当前均线、收盘越过昨日高点、推进至少半个 ATR、收在日内区间 55% 及以上、低点不比此前回踩低点低超过 0.5%。确认后仍有量能、相对强度、数据与风险检查。
+
+`price_volume` 只提供观察依据，缺少对应形态时返回 null。各项提醒不改变基底评分、突破确认或排名。
+
+- `pause` 对照平台前 50 日成交量中位数和前 30 日平均真实波幅。`pullback` 对照高点前 50 日均量和前 20 日平均真实波幅。量比和波幅比都小于 1 才标记 `dry_and_tight`。缩量但波幅未收紧标记 `dry_without_tightening`。回踩段少于两根时不判断收紧。
+- 均线回踩当日拐头时，回踩均量与波幅截止到前一天。修正后的回踩均量用于原有 1.05 倍量能门槛和放量破位检查，可能改变回踩信号。`turn_volume_ratio` 对照高点前 50 日，`turn_vs_pullback` 对照拐头前回踩段。两者不设准入门槛。
+- `breakout` 区分外层突破、早期枢轴、后续确认、深度修复及 IPO。观察日量比达到此前最多 50 日均量的 1.5 倍时，若收盘推进不足 0.5 ATR、站上枢轴不足 0.25 ATR 或收盘在日内区间 60% 以下，标记 `high_volume_limited_progress`。后续确认只描述当天推进，保留原多日确认结果。
+- `atr20_pct` 为观察日前 20 日真实波幅占各日前收的平均值。`stop_check.remaining_atr` 用当前收盘到止损线的距离除以收盘价和该波幅比例的乘积。波幅达到 4% 标记 `high_volatility`，剩余空间大于零且不足两倍波幅标记 `less_than_two_atr`。默认报告中的 `pullback_within_limit` 单独对照均线回踩失效位。以上阈值均为观察假设，不代表最优参数。
+
 单股 `get_setup_report` 支持 `include_chart=true`，默认关闭，适用于 `base` 和 `pullback`：
 
 ```json
