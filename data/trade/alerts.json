@@ -30592,5 +30592,539 @@
     "message": "当日成交量缩至 50 日均量的 36%。",
     "createdAt": "2026-12-24T01:22:19Z",
     "timeLabel": "12/24 09:22"
+  },
+  {
+    "symbol": "QQQ",
+    "message": "当日成交量缩至 50 日均量的 36%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "MAGS",
+    "message": "当日成交量缩至 50 日均量的 40%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "MAGS",
+    "message": "收盘价上穿 50 日均线（MA50 67.44）。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "GOOG",
+    "message": "当日成交量缩至 50 日均量的 30%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "AAPL",
+    "message": "当日成交量缩至 50 日均量的 28%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "META",
+    "message": "当日成交量缩至 50 日均量的 29%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "AMZN",
+    "message": "当日成交量缩至 50 日均量的 31%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "MSFT",
+    "message": "当日成交量缩至 50 日均量的 27%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "TSLA",
+    "message": "当日成交量缩至 50 日均量的 38%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "SPCX",
+    "message": "当日成交量缩至 50 日均量的 40%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "DELL",
+    "message": "当日成交量缩至 50 日均量的 34%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "DELL",
+    "message": "收盘价上穿 50 日均线（MA50 369.39）。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "NVDA",
+    "message": "当日成交量缩至 50 日均量的 44%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "TSM",
+    "message": "当日成交量缩至 50 日均量的 26%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "INTC",
+    "message": "当日成交量缩至 50 日均量的 33%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "AVGO",
+    "message": "当日成交量缩至 50 日均量的 32%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "AMD",
+    "message": "当日成交量缩至 50 日均量的 28%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "AMD",
+    "message": "收盘价下穿 50 日均线（MA50 485.44）。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "ARM",
+    "message": "当日成交量缩至 50 日均量的 35%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "QCOM",
+    "message": "当日成交量缩至 50 日均量的 27%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "CBRS",
+    "message": "当日成交量缩至 50 日均量的 21%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "SOXX",
+    "message": "当日成交量缩至 50 日均量的 28%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "DRAM",
+    "message": "近 5 个交易日累计下跌 -9.1%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "DRAM",
+    "message": "当日成交量缩至 50 日均量的 24%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "ASML",
+    "message": "当日成交量缩至 50 日均量的 39%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "MU",
+    "message": "近 5 个交易日累计下跌 -11.6%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "MU",
+    "message": "当日成交量缩至 50 日均量的 44%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "AMAT",
+    "message": "近 5 个交易日累计下跌 -8.9%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "AMAT",
+    "message": "当日成交量缩至 50 日均量的 30%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "LRCX",
+    "message": "近 5 个交易日累计下跌 -10.3%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "LRCX",
+    "message": "当日成交量缩至 50 日均量的 28%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "LITE",
+    "message": "近 5 个交易日累计下跌 -9.6%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "LITE",
+    "message": "当日成交量缩至 50 日均量的 33%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "ENTG",
+    "message": "近 5 个交易日累计下跌 -10.9%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "ENTG",
+    "message": "收盘价下穿 50 日均线（MA50 144.86）。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "CRWV",
+    "message": "近 5 个交易日累计上涨 +10.5%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "CRWV",
+    "message": "当日成交量缩至 50 日均量的 41%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "SKHY",
+    "message": "近 5 个交易日累计下跌 -9.1%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "SKHY",
+    "message": "当日成交量缩至 50 日均量的 32%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "STX",
+    "message": "当日成交量缩至 50 日均量的 31%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "SNDK",
+    "message": "近 5 个交易日累计下跌 -9.4%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "SNDK",
+    "message": "当日成交量缩至 50 日均量的 50%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "SPY",
+    "message": "收盘价上穿 50 日均线（MA50 738.61）。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "IWM",
+    "message": "当日成交量缩至 50 日均量的 34%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "MDY",
+    "message": "当日成交量缩至 50 日均量的 29%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "IWD",
+    "message": "收盘价上穿 50 日均线（MA50 255.97）。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "IWF",
+    "message": "收盘价上穿 50 日均线（MA50 113.57）。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "TLT",
+    "message": "当日成交量缩至 50 日均量的 41%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "HYG",
+    "message": "当日成交量缩至 50 日均量的 34%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "FFTY",
+    "message": "当日成交量缩至 50 日均量的 16%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "EWY",
+    "message": "当日成交量缩至 50 日均量的 35%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "DXJ",
+    "message": "当日成交量缩至 50 日均量的 33%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "EWZ",
+    "message": "当日成交量缩至 50 日均量的 15%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "EMXC",
+    "message": "当日成交量缩至 50 日均量的 39%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "SHOP",
+    "message": "创近 6 个月新高（179.99）。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "SHOP",
+    "message": "近 5 个交易日累计上涨 +8.0%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "SHOP",
+    "message": "当日成交量缩至 50 日均量的 50%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "NET",
+    "message": "近 5 个交易日累计上涨 +8.4%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "NET",
+    "message": "当日成交量缩至 50 日均量的 24%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "FSLY",
+    "message": "当日成交量缩至 50 日均量的 21%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "OKTA",
+    "message": "近 5 个交易日累计上涨 +8.3%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "OKTA",
+    "message": "当日成交量缩至 50 日均量的 23%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "RKLB",
+    "message": "当日成交量缩至 50 日均量的 39%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "IGV",
+    "message": "当日成交量缩至 50 日均量的 22%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "FTNT",
+    "message": "近 5 个交易日累计上涨 +12.6%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "FTNT",
+    "message": "当日成交量缩至 50 日均量的 36%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "BRK-B",
+    "message": "当日成交量缩至 50 日均量的 24%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "COWZ",
+    "message": "当日成交量缩至 50 日均量的 41%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "NOBL",
+    "message": "当日成交量缩至 50 日均量的 32%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "GEV",
+    "message": "当日成交量缩至 50 日均量的 21%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "BE",
+    "message": "当日成交量缩至 50 日均量的 27%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "XLP",
+    "message": "当日成交量缩至 50 日均量的 24%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "XLY",
+    "message": "当日成交量缩至 50 日均量的 33%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "PG",
+    "message": "当日成交量缩至 50 日均量的 22%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "KO",
+    "message": "当日成交量缩至 50 日均量的 37%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "XLF",
+    "message": "当日成交量缩至 50 日均量的 31%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "KBWB",
+    "message": "当日成交量缩至 50 日均量的 31%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "V",
+    "message": "当日成交量缩至 50 日均量的 30%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "XLE",
+    "message": "当日成交量缩至 50 日均量的 31%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "DE",
+    "message": "当日成交量缩至 50 日均量的 22%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "CAT",
+    "message": "当日成交量缩至 50 日均量的 23%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "VALE",
+    "message": "当日成交量缩至 50 日均量的 15%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "IBB",
+    "message": "当日成交量缩至 50 日均量的 49%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "LLY",
+    "message": "当日成交量缩至 50 日均量的 30%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "XLV",
+    "message": "当日成交量缩至 50 日均量的 30%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "IAU",
+    "message": "当日成交量缩至 50 日均量的 46%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "SLV",
+    "message": "当日成交量缩至 50 日均量的 36%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "COPX",
+    "message": "当日成交量缩至 50 日均量的 29%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
+  },
+  {
+    "symbol": "TIP",
+    "message": "当日成交量缩至 50 日均量的 38%。",
+    "createdAt": "2026-12-25T01:22:53Z",
+    "timeLabel": "12/25 09:22"
   }
 ]
