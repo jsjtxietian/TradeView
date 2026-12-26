@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "trenddeck"
 version = "0.1.0"
-description = "OHLCV trend analysis, portfolio dashboard and HTTP MCP service"
+description = "OHLCV trend analysis, trade review and HTTP MCP service"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi==0.116.1", "uvicorn==0.35.0", "mcp==1.30.0", "sse-starlette==3.0.3",
@@ -25,7 +25,7 @@ include = ["trenddeck*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-trenddeck = ["web/*", "web/vendor/*", "resources/models/*.json", "resources/templates/*.md"]
+trenddeck = ["web/*", "resources/models/*.json", "resources/universes/*.json"]
 
 [tool.ruff]
 target-version = "py311"

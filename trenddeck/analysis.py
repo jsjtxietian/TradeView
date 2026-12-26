@@ -25,7 +25,6 @@ from trenddeck.indicators import (
     build_buy_indicator_groups,
     build_checks,
     build_sell_indicator_groups,
-    build_trend_sparkline,
     compute_rs_proxy,
     evaluate_latest_range_below_ma50,
     evaluate_weinstein_stage,
@@ -103,7 +102,6 @@ def build_summary_fields(
         and previous["Close"] >= previous_ma50
         and latest["Close"] < latest_ma50
     )
-    trend_sparkline = build_trend_sparkline(history)
     recent_window = history.tail(min(126, len(history)))
     six_month_high = recent_window["Close"].max() if not recent_window.empty else np.nan
     six_month_low = recent_window["Close"].min() if not recent_window.empty else np.nan
@@ -152,8 +150,6 @@ def build_summary_fields(
         "latestMA50Text": fmt_price(latest_ma50),
         "crossedAboveMA50": crossed_above_ma50,
         "crossedBelowMA50": crossed_below_ma50,
-        "trendSparklineDirection": trend_sparkline["direction"],
-        "trendSparklineValues": trend_sparkline["values"],
         "sixMonthHigh": None if pd.isna(six_month_high) else float(six_month_high),
         "isSixMonthHigh": is_six_month_high,
         "sixMonthLow": None if pd.isna(six_month_low) else float(six_month_low),

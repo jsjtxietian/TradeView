@@ -31,7 +31,6 @@ NOTES_FILE = TRADE_DIR / "notes.json"
 ALERTS_FILE = TRADE_DIR / "alerts.json"
 ALERTS_SNAPSHOT_FILE = TRADE_DIR / "alerts_snapshot.json"
 STATIC_DIR = PACKAGE_ROOT / "web"
-PROMPT_TEMPLATE_PATH = PACKAGE_ROOT / "resources" / "templates" / "analysis_prompt.md"
 DEFAULT_HISTORY_PERIOD = "3y"
 DEFAULT_BENCHMARK = "SPY"
 RELATIVE_MARKET_SCORE_THRESHOLD = 60

@@ -61,8 +61,9 @@ def test_authentication_and_host_origin_validation(server_url, monkeypatch):
         == 503
     )
     assert httpx.get(server_url + "/").status_code == 200
-    assert httpx.get(server_url + "/api/config").status_code == 200
-    assert httpx.get(server_url + "/static/vendor/lightweight-charts-5.0.0.js").status_code == 200
+    assert httpx.get(server_url + "/review").status_code == 200
+    assert httpx.get(server_url + "/healthz").status_code == 200
+    assert httpx.get(server_url + "/static/review.js").status_code == 200
     monkeypatch.setenv("TRENDDECK_MCP_TOKEN", "test-token")
     assert httpx.post(server_url + "/mcp", json=request, headers=old_headers).status_code == 401
     for auth in (None, "Bearer wrong"):
@@ -397,9 +398,9 @@ def test_watchlist_tools_persist_shared_web_state_and_return_errors(server_url, 
                     )
                     assert not added.isError and added.structuredContent["changed"]
                     assert added.structuredContent["symbol"] == "BRK-B"
-                    web = (await http.get(server_url + "/api/watchlist/state")).json()
-                    assert web["watchlist"] == added.structuredContent["watchlist"]
-                    assert web["groups"][0]["symbols"] == ["NVDA", "BRK-B"]
+                    saved = storage.load_watchlist_state()
+                    assert saved["watchlist"] == added.structuredContent["watchlist"]
+                    assert saved["groups"][0]["symbols"] == ["NVDA", "BRK-B"]
                     assert not (await session.call_tool(
                         "add_watchlist_symbol", {"symbol": "BRK-B", "group_id": "AI"}
                     )).structuredContent["changed"]

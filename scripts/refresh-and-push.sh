@@ -27,7 +27,7 @@ from urllib.request import urlopen
 
 for attempt in range(30):
     try:
-        with urlopen("http://127.0.0.1:8000/api/config", timeout=2):
+        with urlopen("http://127.0.0.1:8000/healthz", timeout=2):
             break
     except Exception:
         if attempt == 29:

@@ -846,7 +846,6 @@ def get_symbol_analysis(symbol: str, as_of: str | None = None) -> dict[str, Any]
     for key in (
         "history",
         "benchmarkHistory",
-        "trendSparklineValues",
         "sourceNotes",
     ):
         data.pop(key, None)

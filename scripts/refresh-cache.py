@@ -6,13 +6,11 @@ import json
 import sys
 import time
 from pathlib import Path
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
-from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from trenddeck.analysis import build_watchlist_summary  # noqa: E402
 from trenddeck.config import WATCHLIST_FILE  # noqa: E402
 
 DEFAULT_SYMBOLS = ["AAPL", "NVDA", "MSFT", "TSLA", "SPY"]
@@ -45,11 +43,8 @@ def chunks(items: list[str], size: int) -> list[list[str]]:
     return [items[index : index + size] for index in range(0, len(items), size)]
 
 
-def refresh_batch(base_url: str, symbols: list[str], timeout: int) -> tuple[int, list[str]]:
-    query = urlencode({"symbols": ",".join(symbols)})
-    url = f"{base_url.rstrip('/')}/api/watchlist/refresh?{query}"
-    with urlopen(url, data=b"", timeout=timeout) as response:
-        payload = json.loads(response.read().decode("utf-8"))
+def refresh_batch(symbols: list[str]) -> tuple[int, list[str]]:
+    payload = build_watchlist_summary(symbols, refresh=True)
     items = payload.get("items", [])
     errors = [
         f"{item.get('symbol')}: {item.get('error')}"
@@ -60,10 +55,8 @@ def refresh_batch(base_url: str, symbols: list[str], timeout: int) -> tuple[int,
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Refresh TrendDeck local market-data cache.")
-    parser.add_argument("--base-url", default="http://127.0.0.1:8000")
+    parser = argparse.ArgumentParser(description="Refresh TrendDeck local Tiingo CSV fallback cache.")
     parser.add_argument("--batch-size", type=int, default=25)
-    parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--sleep", type=float, default=2.0)
     parser.add_argument("symbols", nargs="*", help="Optional symbols; defaults to data/trade/watchlist.json")
     args = parser.parse_args()
@@ -80,8 +73,8 @@ def main() -> int:
     all_errors: list[str] = []
     for index, batch in enumerate(chunks(symbols, max(1, args.batch_size)), start=1):
         try:
-            count, errors = refresh_batch(args.base_url, batch, args.timeout)
-        except (HTTPError, URLError, TimeoutError) as exc:
+            count, errors = refresh_batch(batch)
+        except Exception as exc:
             print(f"Batch {index} failed: {exc}", file=sys.stderr)
             return 1
         total += count

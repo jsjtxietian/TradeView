@@ -1,6 +1,6 @@
 # 从哪里开始看
 
-根目录 `app.py` 是兼容入口，实际装配位于 `trenddeck/api/app.py`。保持一个 FastAPI 进程，网页通过 HTTP API 取数据，MCP 使用同一组服务函数；前端不依赖 Python 模块，后端不依赖浏览器。
+根目录 `app.py` 是兼容入口，实际装配位于 `trenddeck/api/app.py`。保持一个 FastAPI 进程，提供 MCP 服务（`/mcp`）、形态研究接口、静态标注图生成以及独立的交易复盘统计页（`/`、`/review`）；前端不依赖 Python 模块，后端不依赖浏览器。
 
 ## 代码地图
 
@@ -8,14 +8,14 @@
 | --- | --- |
 | HTTP 路由、应用生命周期 | `trenddeck/api/app.py`、`trenddeck/api/routes/` |
 | MCP 工具、鉴权、图片返回 | `trenddeck/api/mcp.py` |
-| 网页、图表与复盘页面 | `trenddeck/web/`，仍通过 `/static/` 提供资源 |
+| 交易复盘统计页 | `trenddeck/web/`（`review.html` / `review.js` / `review.css`），通过 `/static/` 提供资源 |
 | 形态接口的数据读取与组装 | `trenddeck/setups/queries.py` |
 | 基底确认、冻结边界与生命周期 | `trenddeck/setups/bases.py` |
 | VCP 标签的证据要求 | `trenddeck/setups/vcp.py` |
 | 综合评分、结构损伤、失效说明 | `trenddeck/setups/engine.py`、`risk.py`、`validity.py` |
 | 深度回调后的修复基底 | `trenddeck/setups/pullback.py` |
 | 中文理由与评分说明 | `trenddeck/setups/explanations.py` |
-| 模型参数与提示词 | `trenddeck/resources/` |
+| 模型参数与指数成分股 | `trenddeck/resources/` |
 | 供图、研究与历史事件 | `trenddeck/setups/chart.py`、`research.py`、`events.py` |
 | 行情提供商、缓存、指标和分析 | `trenddeck/market.py`、`indicators.py`、`analysis.py` |
 | 自选、持仓、笔记和提醒 | `trenddeck/storage.py`、`alerts.py` |

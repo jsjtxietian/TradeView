@@ -13,7 +13,7 @@ Runtime layout:
 Data layout:
 
 - `local/market/us_daily.sqlite` (Git-ignored) is the primary EOD US-equity store, updated daily by `scripts/sync-market-massive.py` (Massive Grouped Daily bars, splits, and monthly reference ticker metadata).
-- `data/stock/*.csv` is Git-ignored and used only as an optional on-demand Tiingo CSV fallback (when `refresh=true` or web `拉新` is invoked explicitly, e.g. for OTC tickers omitted by Massive).
+- `data/stock/*.csv` is Git-ignored and used only as an optional on-demand Tiingo CSV fallback (when `refresh=true` is invoked explicitly, e.g. for OTC tickers omitted by Massive).
 - `data/trade/alerts.json`, `data/trade/alerts_snapshot.json`, `data/trade/watchlist.json`, `data/trade/notes.json`, and `trenddeck/resources/universes/{sp500,ndx100}.json` are Git-tracked and staged by the scheduled refresh job.
 - MCP credentials and `MASSIVE_API_KEY` live only in the Git-ignored local `local/.env` (mode 600 on Linux). Installation creates a random MCP token when missing and preserves it on subsequent updates; see `docs/config.env.example`.
 - `local/secrets.toml` contains the migrated Tiingo keys (used by `get_realtime_quote` and on-demand `refresh=true`); reference material lives in `local/ref/`. All of `local/` is Git-ignored.
@@ -48,7 +48,7 @@ The refresh script:
 Manual refresh & on-demand Tiingo fallback:
 
 - Scheduled and default EOD reads come from `local/market/us_daily.sqlite` (raw immutable Massive bars + causal split adjustment on read; does not overwrite history when splits occur).
-- Explicit on-demand refreshes (`get_symbol_report(refresh=true)` or web `拉新`) still query Tiingo and replace that symbol's local Git-ignored CSV history with Tiingo's current adjusted OHLCV series (preserving split/dividend consistency for that fallback cache).
+- Explicit on-demand refreshes (`get_symbol_report(refresh=true)` or `scripts/refresh-cache.py`) still query Tiingo and replace that symbol's local Git-ignored CSV history with Tiingo's current adjusted OHLCV series (preserving split/dividend consistency for that fallback cache).
 
 ```bash
 sudo systemctl start trenddeck-refresh.service

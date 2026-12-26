@@ -1,6 +1,6 @@
 # TrendDeck
 
-美股趋势看板：网页、交易复盘、基底/VCP 与回调修复观察，以及 HTTP MCP 接口。
+美股趋势分析引擎、交易复盘统计页、基底/VCP 与回调修复观察，以及 HTTP MCP 接口。
 
 ## 启动
 
@@ -14,17 +14,17 @@ python -m venv .venv
 .\.venv\Scripts\python -B scripts/dev.py serve
 ```
 
-网页：http://127.0.0.1:8000，MCP：http://127.0.0.1:8000/mcp。
+交易复盘页：http://127.0.0.1:8000（同 `/review`），健康检查：`/healthz`，MCP：http://127.0.0.1:8000/mcp。
 已有虚拟环境不必重建。生产环境使用 `pip install -e .`，无需开发依赖。旧的 `python -m uvicorn app:app` 仍可使用。
 
 ## 从哪里看
 
 ```text
 trenddeck/              全部应用代码与资源
-  api/                  HTTP 路由、MCP 和应用装配
-  setups/               基底、VCP、pullback、评分、绘图与研究
-  web/                  现有 HTML / JS / CSS / 图表库
-  resources/            模型参数、提示词模板
+  api/                  HTTP 路由（复盘、形态、健康检查）、MCP 和应用装配
+  setups/               基底、VCP、pullback、评分、静态标注图与研究
+  web/                  交易复盘统计页（review.html / review.js / review.css）
+  resources/            模型参数、指数成分股
   importers/            IBKR 转换
   config.py             路径与本地配置入口
   market.py             行情与缓存
@@ -38,7 +38,7 @@ app.py                  兼容启动入口
 pyproject.toml          依赖、打包、测试和代码检查配置
 ```
 
-详细代码导航见 [架构与目录说明](docs/architecture.md)。修改页面看 `trenddeck/web/`；修改形态算法看 `trenddeck/setups/`；修改接口看 `trenddeck/api/`。
+详细代码导航见 [架构与目录说明](docs/architecture.md)。修改复盘页面看 `trenddeck/web/`；修改形态算法或静态图看 `trenddeck/setups/`；修改接口看 `trenddeck/api/`。
 
 ## 配置
 

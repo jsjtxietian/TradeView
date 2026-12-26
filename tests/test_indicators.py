@@ -3,7 +3,6 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from trenddeck.analysis import analyze_frames
 from trenddeck.indicators import (
     AnalysisContext,
     add_indicators,
@@ -17,7 +16,6 @@ from trenddeck.indicators import (
     find_long_move_exhaustion_signs,
     find_power_play_setup,
 )
-from trenddeck.prompts import build_technical_summary
 
 
 def _make_frame(
@@ -233,25 +231,6 @@ def test_latest_range_below_ma50_excludes_latest_bar_from_baseline() -> None:
     passed_lt, detail = evaluate_latest_range_below_ma50(_context(_make_frame(closes, highs=highs, lows=lows)))
     assert passed_lt is True
     assert "前 50 日均振幅 2.0%" in detail
-
-
-def test_prompt_accumulation_distribution_counts_all_20_days_and_filters_noise() -> None:
-    # 60 sessions total: day 40 (first day of recent_20) is an up +1% higher-volume day vs day 39;
-    # day 41 is a tiny -0.05% higher-volume noise move that should NOT be counted as distribution.
-    closes = np.full(60, 100.0)
-    volumes = np.full(60, 1_000_000.0)
-    closes[40:] = 101.0
-    volumes[40] = 1_200_000.0  # first bar of recent_20: +1% on higher vol -> accumulation
-    closes[41:] = 100.95       # -0.0495% noise dip on higher vol -> should be ignored
-    volumes[41] = 1_300_000.0
-    closes[42:] = 99.5         # -1.44% real down day on higher vol -> distribution
-    volumes[42] = 1_400_000.0
-
-    stock = _make_frame(closes, volumes=volumes)
-    bench = _make_frame(np.linspace(100.0, 105.0, 60))
-    data = analyze_frames("TEST", stock, bench)
-    summary = build_technical_summary(data)
-    assert "近 20 日疑似吸筹日 1 天；疑似派发日 1 天" in summary
 
 
 def test_weinstein_stage_classification_distinguishes_stage2_pullback_and_stage4() -> None:

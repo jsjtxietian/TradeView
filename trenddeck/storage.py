@@ -37,16 +37,6 @@ def load_trade_store() -> list[dict[str, Any]]:
     return normalize_trade_store(payload)
 
 
-def save_trade_store(payload: list[dict[str, Any]]) -> None:
-    TRADE_DIR.mkdir(parents=True, exist_ok=True)
-    temp_path = TRADE_FILE.with_suffix(".json.tmp")
-    temp_path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    temp_path.replace(TRADE_FILE)
-
-
 def normalize_trade_store(payload: list[Any]) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     seen_ids: set[int] = set()
@@ -146,67 +136,6 @@ def load_ibkr_review_ledger() -> dict[str, Any]:
         "endDate": payload.get("endDate"),
         "entries": payload["entries"],
     }
-
-
-def create_trade(
-    symbol: str,
-    note: str = "",
-    currency: str = "USD",
-    direction: str = "long",
-) -> dict[str, Any]:
-    payload = load_trade_store()
-    normalized_direction = direction.strip().lower()
-    if normalized_direction not in {"long", "short"}:
-        raise ValueError("交易方向必须是多头或空头。")
-    trade = {
-        "id": max((int(item["id"]) for item in payload), default=0) + 1,
-        "symbol": symbol,
-        "currency": currency.strip().upper() or "USD",
-        "direction": normalized_direction,
-        "note": note.strip(),
-        "transactions": [],
-    }
-    payload.append(trade)
-    save_trade_store(payload)
-    return trade
-
-
-def find_trade(payload: list[dict[str, Any]], trade_id: int) -> dict[str, Any] | None:
-    return next((item for item in payload if int(item["id"]) == trade_id), None)
-
-
-def update_trade_note(trade_id: int, note: str) -> dict[str, Any]:
-    payload = load_trade_store()
-    trade = find_trade(payload, trade_id)
-    if trade is None:
-        raise ValueError("交易复盘不存在。")
-    trade["note"] = note.strip()
-    save_trade_store(payload)
-    return trade
-
-
-def create_transaction(trade_id: int, data: dict[str, Any]) -> dict[str, Any]:
-    payload = load_trade_store()
-    trade = find_trade(payload, trade_id)
-    if trade is None:
-        raise ValueError("交易复盘不存在。")
-    transaction = normalize_transaction(data)
-    trade["transactions"].append(transaction)
-    save_trade_store(payload)
-    return transaction
-
-
-def delete_transaction(trade_id: int, transaction_index: int) -> bool:
-    payload = load_trade_store()
-    trade = find_trade(payload, trade_id)
-    if trade is None:
-        return False
-    transactions = trade.get("transactions", [])
-    if not 0 <= transaction_index < len(transactions):
-        return False
-    transactions.pop(transaction_index)
-    save_trade_store(payload)
-    return True
 
 
 def normalize_watchlist_state(payload: dict[str, Any]) -> dict[str, Any]:

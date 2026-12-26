@@ -27,7 +27,7 @@ cd D:\Repos\TradeView
 .\.venv\Scripts\python -m uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
-`TRENDDECK_MCP_TOKEN` 未配置或为空时，MCP 返回 503，网页继续正常运行。
+`TRENDDECK_MCP_TOKEN` 未配置或为空时，MCP 返回 503，复盘页与其他 HTTP 接口继续正常运行。
 已配置时，未携带或携带错误 token 的请求返回 401。进程环境变量仍优先于 `local/.env`；
 如果终端以前设置过测试 token，请先清除该变量再启动，以免覆盖本地配置。
 
@@ -295,7 +295,7 @@ Consolidated 响应中 `tngoLast` 是衍生参考价，`lq*` 是流动性买卖�
 列表和所有分组中的引用，并清理不再属于自选的提醒比较快照。笔记、手工持仓、历史提醒、
 交易记录和行情缓存保留。自选可以为空，不会回退到默认股票。
 
-两个工具直接落盘，与网页共用 `watchlist.json`；已打开的网页重新加载后可看到更新。
+两个工具直接落盘，读写 `data/trade/watchlist.json`。
 重复添加且分组不变、删除不存在的股票均成功，返回 `changed: false`；实际变更为 `true`。
 返回包含规范化的 `symbol`、`action`、`is_in_watchlist`、更新后的 `watchlist` 和 `groups`。
 非法代码、文件损坏或写入失败会返回 MCP Tool 错误。

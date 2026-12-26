@@ -30,14 +30,13 @@ def run_python(cwd: Path, code: str, data_dir: str | None = None):
 def test_paths_do_not_depend_on_working_directory(tmp_path, override):
     result = run_python(
         tmp_path,
-        "from trenddeck.config import DATA_DIR, STOCK_DIR, TRADE_DIR, ALERTS_SNAPSHOT_FILE, PROMPT_TEMPLATE_PATH; import json; print(json.dumps([str(p) for p in [DATA_DIR, STOCK_DIR, TRADE_DIR, ALERTS_SNAPSHOT_FILE, PROMPT_TEMPLATE_PATH]]))",
+        "from trenddeck.config import DATA_DIR, STOCK_DIR, TRADE_DIR, ALERTS_SNAPSHOT_FILE; import json; print(json.dumps([str(p) for p in [DATA_DIR, STOCK_DIR, TRADE_DIR, ALERTS_SNAPSHOT_FILE]]))",
         override,
     )
-    data, stock, trade, snapshot, prompt = map(Path, json.loads(result.stdout))
+    data, stock, trade, snapshot = map(Path, json.loads(result.stdout))
     assert data == PROJECT_ROOT / (override or "data")
     assert stock == data / "stock" and trade == data / "trade"
     assert snapshot == trade / "alerts_snapshot.json"
-    assert prompt == PROJECT_ROOT / "trenddeck/resources/templates/analysis_prompt.md" and prompt.exists()
 
 
 def test_migration_preserves_bytes_and_is_repeatable(tmp_path):
