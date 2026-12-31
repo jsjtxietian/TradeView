@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Fetch and save S&P 500 and Nasdaq-100 constituent ticker lists (zero API keys).
 
-Saves normalized ticker lists under trenddeck/resources/universes/{sp500,ndx100}.json
-so local market-breadth calculations can report SP500 and QQQ (NDX100) internal breadth.
+Saves normalized ticker lists under local/market/universes/{sp500,ndx100}.json by
+default (gitignored runtime override) so local market-breadth calculations can
+report SP500 and QQQ (NDX100) internal breadth without dirtying the Git tree.
+Pass --bundled to refresh the bundled snapshots in trenddeck/resources/universes/.
 """
 
 from __future__ import annotations
@@ -21,10 +23,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from trenddeck import market  # noqa: E402
+from trenddeck import config, market  # noqa: E402
 from trenddeck.universe import normalize_massive_ticker  # noqa: E402
 
-UNIVERSES_DIR = PROJECT_ROOT / "trenddeck" / "resources" / "universes"
+BUNDLED_UNIVERSES_DIR = PROJECT_ROOT / "trenddeck" / "resources" / "universes"
+UNIVERSES_DIR = config.LOCAL_UNIVERSES_DIR
 
 SP500_WIKI_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SP500_CSV_FALLBACK = "https://datahub.io/core/s-and-p-500-companies/_r/-/data/constituents.csv"
@@ -143,9 +146,10 @@ def _is_fresh(path: Path, max_age_days: int) -> bool:
         return False
 
 
-def save_universe(name: str, symbols: list[str], source: str) -> Path:
-    UNIVERSES_DIR.mkdir(parents=True, exist_ok=True)
-    target = UNIVERSES_DIR / f"{name}.json"
+def save_universe(name: str, symbols: list[str], source: str, *, target_dir: Path | None = None) -> Path:
+    dest_dir = target_dir or UNIVERSES_DIR
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    target = dest_dir / f"{name}.json"
     payload = {
         "index": name.upper(),
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
@@ -167,16 +171,23 @@ def main() -> int:
         default=0,
         help="Skip fetching if the saved JSON is newer than N days (default: always fetch).",
     )
+    parser.add_argument(
+        "--bundled",
+        action="store_true",
+        help="Write to Git-tracked trenddeck/resources/universes/ instead of local/market/universes/.",
+    )
     args = parser.parse_args()
 
+    target_dir = BUNDLED_UNIVERSES_DIR if args.bundled else UNIVERSES_DIR
     results: dict[str, dict[str, object]] = {}
     for name, fetcher in (("sp500", fetch_sp500), ("ndx100", fetch_ndx100)):
-        path = UNIVERSES_DIR / f"{name}.json"
-        if _is_fresh(path, args.if_older_than_days):
-            results[name] = {"status": "skipped_fresh", "path": str(path)}
+        path = target_dir / f"{name}.json"
+        freshness_path = path if path.exists() or args.bundled else BUNDLED_UNIVERSES_DIR / f"{name}.json"
+        if _is_fresh(freshness_path, args.if_older_than_days):
+            results[name] = {"status": "skipped_fresh", "path": str(freshness_path)}
             continue
         symbols, source = fetcher()
-        save_universe(name, symbols, source)
+        save_universe(name, symbols, source, target_dir=target_dir)
         results[name] = {"status": "updated", "count": len(symbols), "source": source, "path": str(path)}
 
     print(json.dumps(results, ensure_ascii=False, indent=2))

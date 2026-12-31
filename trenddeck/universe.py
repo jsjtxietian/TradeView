@@ -68,11 +68,16 @@ def _db_mtime_ns(path: Path) -> int:
 
 
 def load_index_constituents(name: str) -> list[str]:
-    """Load saved constituent tickers for 'sp500' or 'ndx100' from package resources."""
+    """Load saved constituent tickers for 'sp500' or 'ndx100'.
+
+    Prefers locally refreshed lists under local/market/universes/ when present,
+    falling back to the bundled package resources.
+    """
     key = name.strip().lower()
     if key not in {"sp500", "ndx100"}:
         raise ValueError("Index universe must be sp500 or ndx100")
-    path = UNIVERSES_DIR / f"{key}.json"
+    local_path = config.LOCAL_UNIVERSES_DIR / f"{key}.json"
+    path = local_path if local_path.exists() else UNIVERSES_DIR / f"{key}.json"
     if not path.exists():
         return []
     payload = json.loads(path.read_text(encoding="utf-8"))

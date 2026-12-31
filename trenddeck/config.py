@@ -20,6 +20,7 @@ DATA_DIR = (_data_root if _data_root.is_absolute() else PROJECT_ROOT / _data_roo
 STOCK_DIR = DATA_DIR / "stock"
 TRADE_DIR = DATA_DIR / "trade"
 MARKET_DIR = LOCAL_DIR / "market"
+LOCAL_UNIVERSES_DIR = MARKET_DIR / "universes"
 MARKET_DB_FILE = Path(
     os.environ.get("TRENDDECK_MARKET_DB", str(MARKET_DIR / "us_daily.sqlite"))
 ).expanduser().resolve()

@@ -61,7 +61,7 @@ Group=$USER_NAME
 WorkingDirectory=$APP_DIR
 Environment=PYTHONDONTWRITEBYTECODE=1
 EnvironmentFile=-$APP_DIR/local/.env
-ExecStart=/usr/bin/bash scripts/refresh-and-push.sh
+ExecStart=/usr/bin/bash scripts/refresh-market.sh
 SERVICE
 
 sudo tee /etc/systemd/system/trenddeck-refresh.timer >/dev/null <<'TIMER'

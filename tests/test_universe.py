@@ -314,3 +314,22 @@ def test_sync_default_end_date_and_empty_recent_session_guard(tmp_path: Path, mo
     assert universe.list_trading_sessions(db_path=db_path) == []
     with universe._connect(db_path, read_only=True) as conn:
         assert conn.execute("SELECT COUNT(*) FROM sessions WHERE session_date = ?", (today_et,)).fetchone()[0] == 0
+
+
+def test_load_index_constituents_prefers_local_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    local_dir = tmp_path / "universes"
+    monkeypatch.setattr(config, "LOCAL_UNIVERSES_DIR", local_dir)
+
+    # Without local override, falls back to bundled package resources.
+    bundled = universe.load_index_constituents("ndx100")
+    assert len(bundled) >= 90
+
+    # With local override present, reads from local/market/universes instead.
+    local_dir.mkdir(parents=True, exist_ok=True)
+    (local_dir / "ndx100.json").write_text(
+        '{"index":"NDX100","symbols":["NVDA","brk.b","INVALID.WS"]}\n',
+        encoding="utf-8",
+    )
+    assert universe.load_index_constituents("ndx100") == ["NVDA", "BRK-B"]
+    # Other index still falls back to bundled resources.
+    assert len(universe.load_index_constituents("sp500")) >= 480

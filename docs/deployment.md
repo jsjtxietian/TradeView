@@ -13,8 +13,10 @@ Runtime layout:
 Data layout:
 
 - `local/market/us_daily.sqlite` (Git-ignored) is the primary EOD US-equity store, updated daily by `scripts/sync-market-massive.py` (Massive Grouped Daily bars, splits, and monthly reference ticker metadata).
+- `local/market/universes/{sp500,ndx100}.json` (Git-ignored) stores locally refreshed S&P 500 and Nasdaq-100 constituent overrides, falling back to the bundled snapshots under `trenddeck/resources/universes/`.
 - `data/stock/*.csv` is Git-ignored and used only as an optional on-demand Tiingo CSV fallback (when `refresh=true` is invoked explicitly, e.g. for OTC tickers omitted by Massive).
-- `data/trade/alerts.json`, `data/trade/alerts_snapshot.json`, `data/trade/watchlist.json`, `data/trade/notes.json`, and `trenddeck/resources/universes/{sp500,ndx100}.json` are Git-tracked and staged by the scheduled refresh job.
+- `data/trade/alerts.json` and `data/trade/alerts_snapshot.json` are Git-ignored runtime state updated locally by `scripts/sync-market-massive.py --evaluate-alerts`.
+- `data/trade/watchlist.json`, `data/trade/notes.json`, `data/trade/trades.json`, and `data/trade/ledger.json` hold user watchlist/notes and IBKR trade review records. The scheduled refresh job never commits or pushes back to GitHub.
 - MCP credentials and `MASSIVE_API_KEY` live only in the Git-ignored local `local/.env` (mode 600 on Linux). Installation creates a random MCP token when missing and preserves it on subsequent updates; see `docs/config.env.example`.
 - `local/secrets.toml` contains the migrated Tiingo keys (used by `get_realtime_quote` and on-demand `refresh=true`); reference material lives in `local/ref/`. All of `local/` is Git-ignored.
 - `.venv/` is generated on each machine and is ignored by Git.
@@ -32,18 +34,14 @@ Scheduled refresh:
 
 - timer: `trenddeck-refresh.timer`
 - schedule: `Tue..Sat 09:20:00 Asia/Shanghai` (explicit Beijing time, with up to 2 minutes of randomized delay — safely after Massive's 20:15 America/New_York EOD publish in both winter EST 09:15 CST and summer EDT 08:15 CST)
-- script: `scripts/refresh-and-push.sh`
+- script: `scripts/refresh-market.sh`
 
 The refresh script:
 
-- pulls the latest Git commit with `git pull --ff-only`
-- runs the installer if files outside `data/` changed, updating dependencies, local file migrations and systemd units before restarting `trenddeck.service`
-- shares `local/maintenance.lock` with manual deployment so the two jobs cannot change Git or data concurrently
+- shares `local/maintenance.lock` with manual deployment so refresh and `scripts/update-server.sh` cannot run concurrently
 - runs `scripts/sync-market-massive.py --daily --sync-tickers-if-older-than 30 --evaluate-alerts` to incrementally sync full-US-market EOD bars, splits, monthly ticker metadata, and local watchlist alerts into `local/market/us_daily.sqlite` and `data/trade/alerts*.json`
-- runs `scripts/update-index-constituents.py --if-older-than-days 30` to refresh saved S&P 500 and Nasdaq-100 constituent lists monthly
-- stages `data/trade/alerts.json`, `data/trade/alerts_snapshot.json`, `data/trade/watchlist.json`, `data/trade/notes.json`, and `trenddeck/resources/universes` (no daily price CSVs are committed)
-- commits changed alert, watchlist, note, or constituent metadata as `Update daily alerts and market metadata YYYY-MM-DD`
-- pushes back to GitHub
+- runs `scripts/update-index-constituents.py --if-older-than-days 30` to refresh S&P 500 and Nasdaq-100 constituent lists monthly into `local/market/universes/`
+- performs no Git pull, commit, or push; code deployments are triggered explicitly via `bash scripts/update-server.sh`
 
 Manual refresh & on-demand Tiingo fallback:
 
@@ -64,12 +62,7 @@ systemctl list-timers trenddeck-refresh.timer --no-pager
 systemctl status trenddeck-refresh.timer --no-pager
 ```
 
-GitHub write access is provided by a server-side SSH deploy key with write access enabled. The remote should use SSH:
-
-```bash
-git remote get-url origin
-ssh -T git@github.com
-```
+Code updates only require read access to GitHub (`bash scripts/update-server.sh`); no server-side GitHub write access or deploy key with push permission is needed.
 
 ## 从旧目录升级
 
@@ -109,5 +102,5 @@ bash scripts/install-server-systemd.sh
 应用、导入、迁移和刷新脚本使用同一配置。相对路径相对于项目根目录解析。
 显式的进程环境变量优先于 `local/.env`；旧版本若设置过该变量，需要按新的目录含义检查路径。
 
-Git 自动提交只覆盖项目内选定的 `data/trade` 文件与 `trenddeck/resources/universes`（不包含 `local/market/us_daily.sqlite` 或 `data/stock/*.csv`）。
-使用项目外的数据目录时，应单独安排数据备份。
+定时刷新任务只更新本机运行态数据，不再自动提交或推送到 GitHub。
+使用项目外的数据目录或需要留存自选、笔记和提醒数据时，应单独安排服务器备份。

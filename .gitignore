@@ -14,6 +14,8 @@ tmp/
 1.txt
 data/imports/
 data/stock/*.csv
+data/trade/alerts.json
+data/trade/alerts_snapshot.json
 todo.md
 U*.TRANSACTIONS.*.csv
 U*.TRADES.json

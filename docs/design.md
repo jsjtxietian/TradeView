@@ -62,7 +62,7 @@ All persistent state lives on disk under `data/trade/` (or `TRENDDECK_DATA_DIR/t
 
 - `watchlist.json`: saved watchlist symbols and custom groups (managed via MCP `add_watchlist_symbol` / `remove_watchlist_symbol`)
 - `notes.json`: optional symbol notes and manual holding metadata (`isHolding`, `costBasis`, `shares`) read by MCP reports
-- `alerts.json` & `alerts_snapshot.json`: server-generated alert log and comparison baseline
+- `alerts.json` & `alerts_snapshot.json`: Git-ignored server-generated alert log and comparison baseline
 - `trades.json` & `ledger.json`: IBKR-imported closed trades and account income/fee ledger powering `/review`
 
 ## Trend Template & Indicator Logic
